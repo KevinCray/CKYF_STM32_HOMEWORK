@@ -35,7 +35,10 @@
 
 /* Private define ------------------------------------------------------------*/
 /* USER CODE BEGIN PD */
-
+#define LINE_MAX_LENGTH 32U //最大长度喵
+#define UART_WORK_MODE 1    //UART工作模式喵
+#define UART_RX_BUFFER_SIZE 128U  //UART工作环形缓冲区喵
+#define UART_MAX_PROCESS_SIZE 32U  //UART最多处理的字符
 /* USER CODE END PD */
 
 /* Private macro -------------------------------------------------------------*/
@@ -58,8 +61,14 @@ volatile uint8_t receive_status = 0; //dma接收状态喵
 static uint8_t usb_frame[3];  //usb帧
 static uint8_t usb_frame_index = 0; //usb帧状态喵012帧头角度crc
 static uint8_t usb_target_angle = 0;
-
 static uint8_t usb_reply_status = 0; //usb虚拟串口是否有数据要接收喵
+
+static char line_1[LINE_MAX_LENGTH + 1];  //还有\0喵
+static char line_2[LINE_MAX_LENGTH + 1];
+static char line_result[LINE_MAX_LENGTH + 1]; 
+static uint8_t length_1, length_2;
+static uint8_t line_index;    //收到第几行数组
+static uint8_t count_index; //收到第几个字了   
 /* USER CODE END PV */
 
 /* Private function prototypes -----------------------------------------------*/
@@ -73,6 +82,8 @@ void set_servo_angle(uint8_t angel);
 static void usb_command_process(void);
 void command_handle(void);
 static void usb_frame_feed(uint8_t data);
+void string_process(void);
+void find_long_string(void);
 /* USER CODE END PFP */
 
 /* Private user code ---------------------------------------------------------*/
@@ -138,6 +149,7 @@ int main(void)
     /* USER CODE BEGIN 3 */
     command_handle();
     usb_command_process();
+    string_process();
     HAL_Delay(10);
   }
   /* USER CODE END 3 */
@@ -466,6 +478,109 @@ static void usb_command_process(void)
     }
     
   }
+}
+
+/**
+ *  @brief 字符串接收函数喵，用来字符串比较
+ */
+
+void string_process(void)
+{
+  uint8_t byte_received;  //接收到的字节喵
+
+  if (HAL_UART_Receive(&huart1, &byte_received, 1,1) != HAL_OK)
+  {
+    return; //未收到数据
+  }
+  
+  if (byte_received == '\r')
+  {
+    return; //忽略回车符喵
+  }
+  
+  if (byte_received == '\n')
+  {
+    if (line_index == 0)  //正在收第一行喵
+    {
+      line_1[count_index] = '\0';
+      
+      line_index = 1; //收第二行喵
+      count_index = 0; //重置计数喵
+    }
+    else
+    {
+      line_2[count_index] = '\0';
+
+      find_long_string();
+
+      line_index = 0;
+      count_index = 0;
+    }
+    return;
+  }
+  
+
+  /**
+   * @brief 字符串比较函数喵
+   */
+  /*存储部分*/
+  if (count_index < 32)
+  {
+    if (line_index == 0)
+    {
+      line_1[count_index] = byte_received;
+    }
+    else if (line_index == 1)
+    {
+      line_2[count_index] = byte_received;
+    }
+    count_index ++;
+  }
+}
+
+void find_long_string(void)
+{
+  length_1 = strlen(line_1);
+  length_2 = strlen(line_2);
+  int long_start_position = 0;  //最长字符串在line1的起始位置喵
+  int maxlen = 0;               //现有字符串的最大长度喵
+
+  for (int i = 0; i < length_1; i++)
+  {
+    for (int j = 0; i < length_2; i++)
+    {
+      int recent_length = 0;  //循环内现有字符串计数值喵
+                              //在没有超出现有数组大小情况下继续比较喵
+      while (j + recent_length < length_2 && i +recent_length < length_1 && line_1[i + recent_length] == line_2[j + recent_length])
+      {
+        recent_length ++;
+      }
+      
+      if (recent_length > maxlen)
+      {
+        maxlen = recent_length;
+        long_start_position = i;  //只用记录最大公共子串在第一个字符串里面的位置喵
+      }
+
+      for (int k = 0; i < maxlen; i++)
+      {
+        line_result[k] = line_1[k+long_start_position];
+      }
+      line_result[maxlen] = '\0';  
+
+      /*以下是发送部分喵*/
+      if (maxlen == 0)
+      {                                       /*你要记得，要转成函数吃得下的样子喵*/
+        HAL_UART_Transmit(&huart1, (uint8_t *)'NONE\r\n', 6, 100);
+      }
+      else
+      {
+        HAL_UART_Transmit(&huart1,(uint8_t *)line_result , (uint16_t)sizeof(line_result), 100);
+        HAL_UART_Transmit(&huart1,(uint8_t *)'\r\n' , 2, 100);
+      }
+    }  
+  }
+  
 }
 /* USER CODE END 4 */
 
