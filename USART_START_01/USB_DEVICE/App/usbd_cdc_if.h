@@ -52,7 +52,8 @@
 #define APP_RX_DATA_SIZE  1024
 #define APP_TX_DATA_SIZE  1024
 /* USER CODE BEGIN EXPORTED_DEFINES */
-
+int usb_read_byte(uint8_t *data);
+uint8_t usb_try_send(uint8_t* data, uint16_t len);
 /* USER CODE END EXPORTED_DEFINES */
 
 /**

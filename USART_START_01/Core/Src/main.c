@@ -25,6 +25,7 @@
 #include "CRCs.h"
 #include "stm32f103xb.h"
 #include "stm32f1xx_hal_uart.h"
+#include "usbd_cdc_if.h"
 /* USER CODE END Includes */
 
 /* Private typedef -----------------------------------------------------------*/
@@ -53,6 +54,12 @@ uint8_t RxBuffer[3];
 volatile uint8_t crc_valid = 0;  //crc检查结果喵
 volatile uint8_t target_angle = 0; //舵机目标角度喵
 volatile uint8_t receive_status = 0; //dma接收状态喵
+
+static uint8_t usb_frame[3];  //usb帧
+static uint8_t usb_frame_index = 0; //usb帧状态喵012帧头角度crc
+static uint8_t usb_target_angle = 0;
+
+static uint8_t usb_reply_status = 0; //usb虚拟串口是否有数据要接收喵
 /* USER CODE END PV */
 
 /* Private function prototypes -----------------------------------------------*/
@@ -63,7 +70,9 @@ static void MX_TIM2_Init(void);
 static void MX_USART1_UART_Init(void);
 /* USER CODE BEGIN PFP */
 void set_servo_angle(uint8_t angel);
+static void usb_command_process(void);
 void command_handle(void);
+static void usb_frame_feed(uint8_t data);
 /* USER CODE END PFP */
 
 /* Private user code ---------------------------------------------------------*/
@@ -128,6 +137,7 @@ int main(void)
 
     /* USER CODE BEGIN 3 */
     command_handle();
+    usb_command_process();
     HAL_Delay(10);
   }
   /* USER CODE END 3 */
@@ -334,7 +344,7 @@ void HAL_UART_RxCpltCallback(UART_HandleTypeDef *huart)
 }
 
 /**
- * @brief 这个函数是指令处理函数喵
+ * @brief 这个函数是uart指令处理函数喵
  */
 
 void command_handle(void)
@@ -359,10 +369,103 @@ void command_handle(void)
     }
     
   }
-  
+}
 
-  
-  
+/**
+* @brief 这个是usb帧解析函数喵
+*/
+static void usb_frame_feed(uint8_t data) 
+{
+  if (usb_frame_index == 0)
+  {
+    if (data == 0xA5)
+    {
+      usb_frame[0] = data; //写入帧头
+      usb_frame_index = 1; //切换状态接收角度喵
+    }
+    return;
+  } 
+
+  //状态一或二直接保存数据
+  usb_frame[usb_frame_index] = data;
+  usb_frame_index ++;
+
+  if (usb_frame_index == 3) //接收完全！！！
+  {
+    if (CRC08_Verify(usb_frame,3) && usb_frame[1] <= 180 && usb_frame[1] >= 0)
+    {
+      usb_target_angle = usb_frame[1];
+      set_servo_angle(usb_target_angle);
+      usb_frame_index = 0;
+      usb_reply_status = 0; //没有要回复的喵
+    }
+    else
+    {
+      if (usb_frame[1] == 0xA5)  //角度收成下一个数据的
+      {
+        usb_frame[0] = usb_frame[1];
+        usb_frame[1] = usb_frame[2];  //对齐！对齐！
+        usb_frame_index = 2; //直接crc
+      }
+      else if (usb_frame[2] == 0xA5)
+      {
+        usb_frame[0] = usb_frame[2];  //对齐！对齐！
+        usb_frame_index = 1; //直接收角度喵
+      }
+      else
+      {
+        usb_frame_index = 0; //没有收到帧头，直接丢掉喵
+      }
+          
+    }
+  }   
+}
+
+/**
+ * @brief 这个函数是usb任务函数喵
+ */
+static void usb_command_process(void)
+{
+  //usb回复部分喵
+  if (usb_reply_status)
+  {
+    char reply[32]; //放回复文本的喵
+    int reply_length = snprintf(reply, sizeof(reply), "ANGEL: %u\r\n",(unsigned int)usb_target_angle); //需要写入的字符喵
+
+    if (reply_length > 0 && reply_length < (int)sizeof(reply))
+    {
+      if(usb_try_send((uint8_t *)reply, (uint16_t)reply_length)) //向cdc发送回复数据
+      {
+        usb_reply_status = 0; //清除回复状态喵
+      }
+    }
+    return; //本轮进行指令接收，直接退出喵
+  }
+
+  //usb接收部分喵
+  uint8_t received_byte;  //保存接收到的单个字节喵
+  for (uint8_t i = 0; i < 32; i++)
+  {
+    int result = usb_read_byte(&received_byte);
+    if (result == -1)
+    {
+      usb_frame_index = 0;  //发生溢出！！！！！！！！
+      break;
+    }
+    
+    if (result == 0)  //接收缓冲区是空的喵
+    {
+      break;   
+    }
+    
+    usb_frame_feed(received_byte);
+
+    if (usb_reply_status)
+    {
+      break;
+    }
+    
+  }
 }
 /* USER CODE END 4 */
 

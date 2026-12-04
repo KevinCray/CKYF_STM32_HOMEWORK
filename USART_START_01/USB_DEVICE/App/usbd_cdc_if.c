@@ -22,7 +22,8 @@
 #include "usbd_cdc_if.h"
 
 /* USER CODE BEGIN INCLUDE */
-
+#include "main.h"
+#include <string.h>
 /* USER CODE END INCLUDE */
 
 /* Private typedef -----------------------------------------------------------*/
@@ -31,7 +32,12 @@
 
 /* USER CODE BEGIN PV */
 /* Private variables ---------------------------------------------------------*/
-
+#define USB_RX_BUF_SIZE 256U
+static volatile uint8_t usb_receive_queue[USB_RX_BUF_SIZE]; //usb接收缓存喵
+static volatile uint16_t usb_next_read; //usb缓存里面下一个要读取的地址喵
+static volatile uint16_t usb_next_write; //usb缓存下一个要写入的地址喵
+static volatile uint8_t  usb_overflow_status; //usb缓存溢出flag喵
+static uint8_t usb_tx_buffer[32]; //usb发送缓冲区喵
 /* USER CODE END PV */
 
 /** @addtogroup STM32_USB_OTG_DEVICE_LIBRARY
@@ -127,7 +133,6 @@ static int8_t CDC_Control_FS(uint8_t cmd, uint8_t* pbuf, uint16_t length);
 static int8_t CDC_Receive_FS(uint8_t* pbuf, uint32_t *Len);
 
 /* USER CODE BEGIN PRIVATE_FUNCTIONS_DECLARATION */
-
 /* USER CODE END PRIVATE_FUNCTIONS_DECLARATION */
 
 /**
@@ -259,6 +264,21 @@ static int8_t CDC_Control_FS(uint8_t cmd, uint8_t* pbuf, uint16_t length)
 static int8_t CDC_Receive_FS(uint8_t* Buf, uint32_t *Len)
 {
   /* USER CODE BEGIN 6 */
+  for (uint32_t i = 0; i < *Len; i++)
+  {
+    uint16_t next_write = (usb_next_write + 1U) % USB_RX_BUF_SIZE;  //实现环形缓冲，更新下一个要写的位置
+
+    if (next_write == usb_next_read)
+    {
+      usb_overflow_status = 1;  //溢出了嗷
+      break;
+    }
+    
+    usb_receive_queue[next_write] = Buf[i];
+    
+    usb_next_write = next_write;  //先保存数据，再更新索引
+  }
+ 
   USBD_CDC_SetRxBuffer(&hUsbDeviceFS, &Buf[0]);
   USBD_CDC_ReceivePacket(&hUsbDeviceFS);
   return (USBD_OK);
@@ -291,7 +311,67 @@ uint8_t CDC_Transmit_FS(uint8_t* Buf, uint16_t Len)
 }
 
 /* USER CODE BEGIN PRIVATE_FUNCTIONS_IMPLEMENTATION */
+/**
+ * @brief 从usb环形缓冲区读取一个字节的数据喵
+ */
+int usb_read_byte(uint8_t *data)
+{
+  int result = 0; //数据读取结果喵
 
+  uint32_t prev_status = __get_PRIMASK(); //先获取当前中断状态
+  __disable_irq();  //暂停中断喵
+
+  if (usb_overflow_status == 1)
+  {
+    usb_next_read = usb_next_write; //直接清空缓存嗷
+    usb_overflow_status = 0; //清除溢出标志喵
+    return -1;  //不可信的数据喵
+  }
+  else if (usb_next_read != usb_next_write)
+  {
+    *data = usb_receive_queue[usb_next_read]; //读数据了喵
+    usb_next_read = (usb_next_read + 1U) % USB_RX_BUF_SIZE;
+
+    result = 1; //接收成功
+  }
+  
+  __set_PRIMASK(prev_status);
+
+  return result;
+}
+
+/**
+ * @brief 这个函数用来尝试发送喵
+ */
+uint8_t usb_try_send(uint8_t* data, uint16_t len)
+{
+  if (data == NULL || len == 0 || len > (uint16_t) sizeof (usb_tx_buffer))
+  {
+    return 0; //返回错误码喵
+  }
+  
+  uint8_t send_result = 0;  //发送结果喵
+
+  uint32_t primask = __get_PRIMASK();
+
+  __disable_irq();  //暂时屏蔽中断喵
+
+  USBD_CDC_HandleTypeDef *hcdc = (USBD_CDC_HandleTypeDef *) hUsbDeviceFS.pClassData;  //新建usb设备管理句柄喵
+
+  if (hUsbDeviceFS.dev_config == USBD_STATE_CONFIGURED /*usb配置成功*/ && hcdc != NULL/*句柄有效*/ && hcdc->TxState == 0/*没有发送*/)
+  {
+    memcpy(usb_tx_buffer, data, len);
+
+    if(CDC_Transmit_FS(usb_tx_buffer,len)== USBD_OK)
+    {
+      send_result = 1;  //发送成功喵
+    }
+  }
+  
+  __set_PRIMASK(primask);
+
+  return send_result;
+}
 /* USER CODE END PRIVATE_FUNCTIONS_IMPLEMENTATION */
 
 /**
