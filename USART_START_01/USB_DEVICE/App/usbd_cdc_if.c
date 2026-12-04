@@ -274,7 +274,7 @@ static int8_t CDC_Receive_FS(uint8_t* Buf, uint32_t *Len)
       break;
     }
     
-    usb_receive_queue[next_write] = Buf[i];
+    usb_receive_queue[usb_next_write] = Buf[i];
     
     usb_next_write = next_write;  //先保存数据，再更新索引
   }
@@ -325,7 +325,7 @@ int usb_read_byte(uint8_t *data)
   {
     usb_next_read = usb_next_write; //直接清空缓存嗷
     usb_overflow_status = 0; //清除溢出标志喵
-    return -1;  //不可信的数据喵
+    result = -1;  //不可信的数据喵
   }
   else if (usb_next_read != usb_next_write)
   {

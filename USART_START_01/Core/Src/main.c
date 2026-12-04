@@ -37,7 +37,7 @@
 /* USER CODE BEGIN PD */
 #define LINE_MAX_LENGTH 32U //最大长度喵
 #define UART_WORK_MODE 1    //UART工作模式喵
-#define UART_RX_BUFFER_SIZE 128U  //UART工作环形缓冲区喵
+#define UART_RX_BUFFER_SIZE 512U  //UART DMA环形缓冲区喵
 #define UART_MAX_PROCESS_SIZE 32U  //UART最多处理的字符
 /* USER CODE END PD */
 
@@ -53,10 +53,13 @@ DMA_HandleTypeDef hdma_usart1_rx;
 DMA_HandleTypeDef hdma_usart1_tx;
 
 /* USER CODE BEGIN PV */
-uint8_t RxBuffer[3];
+static uint8_t uart_dma_buffer[UART_RX_BUFFER_SIZE]; //UART DMA环形缓冲区喵
+static uint16_t uart_dma_read_pos = 0U; //环形缓冲区读位置喵
+static uint8_t uart_frame[3]; //UART二进制帧喵
+static uint8_t uart_frame_index = 0U; //0表示等待帧头喵
+
 volatile uint8_t crc_valid = 0;  //crc检查结果喵
 volatile uint8_t target_angle = 0; //舵机目标角度喵
-volatile uint8_t receive_status = 0; //dma接收状态喵
 
 static uint8_t usb_frame[3];  //usb帧
 static uint8_t usb_frame_index = 0; //usb帧状态喵012帧头角度crc
@@ -80,10 +83,12 @@ static void MX_USART1_UART_Init(void);
 /* USER CODE BEGIN PFP */
 void set_servo_angle(uint8_t angel);
 static void usb_command_process(void);
-void command_handle(void);
 static void usb_frame_feed(uint8_t data);
-void string_process(void);
-void find_long_string(void);
+static void uart_process(void);
+static void uart_byte_feed(uint8_t data);
+static void uart_frame_feed(uint8_t data);
+static void string_process(uint8_t byte_received);
+static void find_long_string(void);
 /* USER CODE END PFP */
 
 /* Private user code ---------------------------------------------------------*/
@@ -136,7 +141,10 @@ int main(void)
   uint8_t msg[] = "hello\n";
   HAL_UART_Transmit(&huart1, msg, sizeof(msg)-1, 100);  //uart直发数据喵
 
-  HAL_UART_Receive_DMA(&huart1, RxBuffer, 3);  //dma接收启动喵
+  if (HAL_UART_Receive_DMA(&huart1, uart_dma_buffer, UART_RX_BUFFER_SIZE) != HAL_OK)
+  {
+    Error_Handler();
+  }
 
   /* USER CODE END 2 */
 
@@ -147,9 +155,8 @@ int main(void)
     /* USER CODE END WHILE */
 
     /* USER CODE BEGIN 3 */
-    command_handle();
+    uart_process();
     usb_command_process();
-    string_process();
     HAL_Delay(10);
   }
   /* USER CODE END 3 */
@@ -343,43 +350,80 @@ void set_servo_angle(uint8_t angel)
 }
 
 /**
- * @brief uart接收回调函数
+ * @brief 从UART DMA环形缓冲区取出新数据并分发喵
  */
-
-void HAL_UART_RxCpltCallback(UART_HandleTypeDef *huart)
+static void uart_process(void)
 {
-  if (huart -> Instance == USART1)
+  uint16_t write_pos = (uint16_t)(UART_RX_BUFFER_SIZE - __HAL_DMA_GET_COUNTER(huart1.hdmarx));//读取剩余的传输数量喵
+  if (write_pos >= UART_RX_BUFFER_SIZE)
   {
-    receive_status = 1; //接收完成指令了喵
+    write_pos = 0U; //自动回退
   }
-  
+
+  while (uart_dma_read_pos != write_pos)
+  {
+    uint8_t data = uart_dma_buffer[uart_dma_read_pos];
+    uart_dma_read_pos++;
+    if (uart_dma_read_pos >= UART_RX_BUFFER_SIZE)
+    {
+      uart_dma_read_pos = 0U;
+    }
+
+    uart_byte_feed(data);
+  }
 }
 
 /**
- * @brief 这个函数是uart指令处理函数喵
+ * @brief 按协议分发字节：二进制帧或文本行喵
  */
-
-void command_handle(void)
+static void uart_byte_feed(uint8_t data)
 {
-  if (receive_status == 0)
+  if (uart_frame_index != 0U) //已经遇到了帧头，接受角度喵
   {
-    return;
+    uart_frame_feed(data);
   }
-  
-  receive_status = 0;
-  crc_valid = 0;
-
-  if (RxBuffer[0] == 0xA5)  //校验帧头喵
+  else if (data == 0xA5U) 
   {
-    if (CRC08_Verify(RxBuffer, 3))  //执行crc校验喵
+    uart_frame[0] = data;
+    uart_frame_index = 1U;  //等待角度喵
+  }
+  else
+  {
+    string_process(data); //这是字符串喵，分发到文本处理函数
+  }
+}
+
+/**
+ * @brief UART帧解析：0xA5 + 角度 + CRC喵
+ */
+static void uart_frame_feed(uint8_t data)
+{
+  uart_frame[uart_frame_index] = data;
+  uart_frame_index++;
+
+  if (uart_frame_index == 3U)
+  {
+    if (CRC08_Verify(uart_frame, 3U) && uart_frame[1] <= 180U)
     {
-      if (RxBuffer[2] <= 180 && RxBuffer[2] >= 0)
-      {
-        set_servo_angle(RxBuffer[2]);
-        crc_valid = 1;
-      } 
+      crc_valid = 1U;
+      set_servo_angle(uart_frame[1]);
+      uart_frame_index = 0U;
     }
-    
+    else if (uart_frame[1] == 0xA5U)
+    {
+      uart_frame[0] = uart_frame[1];
+      uart_frame[1] = uart_frame[2];
+      uart_frame_index = 2U;
+    }
+    else if (uart_frame[2] == 0xA5U)
+    {
+      uart_frame[0] = uart_frame[2];
+      uart_frame_index = 1U;
+    }
+    else
+    {
+      uart_frame_index = 0U;
+    }
   }
 }
 
@@ -484,15 +528,8 @@ static void usb_command_process(void)
  *  @brief 字符串接收函数喵，用来字符串比较
  */
 
-void string_process(void)
+static void string_process(uint8_t byte_received)
 {
-  uint8_t byte_received;  //接收到的字节喵
-
-  if (HAL_UART_Receive(&huart1, &byte_received, 1,1) != HAL_OK)
-  {
-    return; //未收到数据
-  }
-  
   if (byte_received == '\r')
   {
     return; //忽略回车符喵
@@ -538,7 +575,7 @@ void string_process(void)
   }
 }
 
-void find_long_string(void)
+static void find_long_string(void)
 {
   length_1 = strlen(line_1);
   length_2 = strlen(line_2);
@@ -571,12 +608,12 @@ void find_long_string(void)
       /*以下是发送部分喵*/
       if (maxlen == 0)
       {                                       /*你要记得，要转成函数吃得下的样子喵*/
-        HAL_UART_Transmit(&huart1, (uint8_t *)'NONE\r\n', 6, 100);
+        HAL_UART_Transmit(&huart1, (uint8_t *)"NONE\r\n", 6, 100);
       }
       else
       {
         HAL_UART_Transmit(&huart1,(uint8_t *)line_result , (uint16_t)sizeof(line_result), 100);
-        HAL_UART_Transmit(&huart1,(uint8_t *)'\r\n' , 2, 100);
+        HAL_UART_Transmit(&huart1,(uint8_t *)"\r\n" , 2, 100);
       }
     }  
   }
