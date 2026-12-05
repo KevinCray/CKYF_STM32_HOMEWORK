@@ -227,9 +227,9 @@ static void MX_TIM2_Init(void)
 
   /* USER CODE END TIM2_Init 1 */
   htim2.Instance = TIM2;
-  htim2.Init.Prescaler = 0;
+  htim2.Init.Prescaler = 71;
   htim2.Init.CounterMode = TIM_COUNTERMODE_UP;
-  htim2.Init.Period = 65535;
+  htim2.Init.Period = 19999;
   htim2.Init.ClockDivision = TIM_CLOCKDIVISION_DIV1;
   htim2.Init.AutoReloadPreload = TIM_AUTORELOAD_PRELOAD_DISABLE;
   if (HAL_TIM_PWM_Init(&htim2) != HAL_OK)
@@ -584,7 +584,7 @@ static void find_long_string(void)
 
   for (int i = 0; i < length_1; i++)
   {
-    for (int j = 0; i < length_2; i++)
+    for (int j = 0; j < length_2; j++)
     {
       int recent_length = 0;  //循环内现有字符串计数值喵
                               //在没有超出现有数组大小情况下继续比较喵
@@ -599,25 +599,24 @@ static void find_long_string(void)
         long_start_position = i;  //只用记录最大公共子串在第一个字符串里面的位置喵
       }
 
-      for (int k = 0; i < maxlen; i++)
+      for (int k = 0; k < maxlen; k++)
       {
         line_result[k] = line_1[k+long_start_position];
       }
       line_result[maxlen] = '\0';  
-
-      /*以下是发送部分喵*/
-      if (maxlen == 0)
-      {                                       /*你要记得，要转成函数吃得下的样子喵*/
-        HAL_UART_Transmit(&huart1, (uint8_t *)"NONE\r\n", 6, 100);
-      }
-      else
-      {
-        HAL_UART_Transmit(&huart1,(uint8_t *)line_result , (uint16_t)sizeof(line_result), 100);
-        HAL_UART_Transmit(&huart1,(uint8_t *)"\r\n" , 2, 100);
-      }
     }  
   }
-  
+   
+  /*以下是发送部分喵*/
+  if (maxlen == 0)
+  {                                       /*你要记得，要转成函数吃得下的样子喵*/
+    HAL_UART_Transmit(&huart1, (uint8_t *)"NONE\r\n", 6, 100);
+  }
+  else
+  {
+    HAL_UART_Transmit(&huart1,(uint8_t *)line_result , (uint16_t)sizeof(line_result), 100);
+    HAL_UART_Transmit(&huart1,(uint8_t *)"\r\n" , 2, 100);
+  }
 }
 /* USER CODE END 4 */
 
