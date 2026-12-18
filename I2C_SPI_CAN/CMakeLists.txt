@@ -47,6 +47,7 @@ target_sources(${CMAKE_PROJECT_NAME} PRIVATE
     # Add user sources here
     Core/Src/oled.c
     Core/Src/lm75a.c
+    Core/Src/w25q64.c
 )
 
 # Add include paths
