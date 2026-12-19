@@ -266,7 +266,7 @@ HAL_StatusTypeDef W25Q64_read_data(SPI_HandleTypeDef *hspi, uint32_t address, ui
     uint8_t command[4];
     uint8_t dummy[32];  //产生时钟的空数据喵
 
-    if (hspi == NULL || address > W25Q64_CAPACITY || data == NULL || data_length == 0)
+    if (hspi == NULL || address >= W25Q64_CAPACITY || data == NULL || data_length == 0)
     {
         return HAL_ERROR;
     }
