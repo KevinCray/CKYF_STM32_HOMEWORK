@@ -22,6 +22,14 @@
 /* Private includes ----------------------------------------------------------*/
 /* USER CODE BEGIN Includes */
 #include "oled.h"
+#include "w25q64.h"
+#include "temp_log.h"
+#include "lm75a.h"
+#include "can_temp.h"
+#include "stm32f1xx_hal_i2c.h"
+#include "stm32f1xx_hal_can.h"
+#include "stdio.h"
+#include "string.h"
 /* USER CODE END Includes */
 
 /* Private typedef -----------------------------------------------------------*/
@@ -31,7 +39,11 @@
 
 /* Private define ------------------------------------------------------------*/
 /* USER CODE BEGIN PD */
+#define TEMP_SAMPLE_INTERVAL 1000U
+#define TEMP_SAVE_INTERVAL   10000U
 
+#define BOARD_A_ENABLE 1    /* 板子A：采集温度 -> CAN 发送 */
+#define BOARD_B_ENABLE 1    /* 板子B：CAN 接收 -> 掉电存储 + OLED 显示 */
 /* USER CODE END PD */
 
 /* Private macro -------------------------------------------------------------*/
@@ -51,7 +63,13 @@ DMA_HandleTypeDef hdma_usart1_rx;
 DMA_HandleTypeDef hdma_usart1_tx;
 
 /* USER CODE BEGIN PV */
-
+#if BOARD_A_ENABLE
+static uint32_t a_last_sample_tick = 0U;
+#endif
+#if BOARD_B_ENABLE
+static uint8_t b_flash_ready = 0U;
+static uint32_t b_last_save_tick = 0U;
+#endif
 /* USER CODE END PV */
 
 /* Private function prototypes -----------------------------------------------*/
@@ -63,7 +81,12 @@ static void MX_I2C1_Init(void);
 static void MX_CAN_Init(void);
 static void MX_SPI1_Init(void);
 /* USER CODE BEGIN PFP */
-
+#if BOARD_B_ENABLE
+static void OLED_ShowTemperature(int16_t temperature_x100);
+static void OLED_ShowHistory(void);
+#endif
+static void UART_SendText(const char *text);
+static void UART_PrintTemperature(const char *prefix, int16_t temperature_x100);
 /* USER CODE END PFP */
 
 /* Private user code ---------------------------------------------------------*/
@@ -79,7 +102,12 @@ int main(void)
 {
 
   /* USER CODE BEGIN 1 */
-
+#if BOARD_A_ENABLE
+  int16_t a_temperature_x100 = 0;
+#endif
+#if BOARD_B_ENABLE
+  int16_t b_temperature_x100 = 0;
+#endif
   /* USER CODE END 1 */
 
   /* MCU Configuration--------------------------------------------------------*/
@@ -106,10 +134,43 @@ int main(void)
   MX_CAN_Init();
   MX_SPI1_Init();
   /* USER CODE BEGIN 2 */
+#if (BOARD_A_ENABLE || BOARD_B_ENABLE)
+  /* CAN 初始化喵 */
+  if (CAN_TEMP_init(&hcan) != HAL_OK)
+  {
+    Error_Handler();
+  }
+  if (HAL_CAN_Start(&hcan) != HAL_OK)
+  {
+    Error_Handler();
+  }
+#endif
+
+#if BOARD_A_ENABLE
+  /*板子a喵*/
+  a_last_sample_tick = HAL_GetTick();
+  UART_SendText("Board A Ready\r\n");
+#endif
+
+#if BOARD_B_ENABLE
+  /*板子b喵*/
   if (OLED_init() != HAL_OK)
   {
-    Error_Handler();       
+    Error_Handler();
   }
+  if (TEMPLOG_init(&hspi1) == HAL_OK)
+  {
+    b_flash_ready = 1U;
+    UART_SendText("Flash Init OK\r\n");
+    OLED_ShowHistory();               /* 上电显示历史数据 */
+  }
+  else
+  {
+    UART_SendText("Flash Init Failed\r\n");
+    OLED_show_string(0, 0, "TEMP:--- C");
+  }
+  b_last_save_tick = HAL_GetTick();
+#endif
   /* USER CODE END 2 */
 
   /* Infinite loop */
@@ -119,6 +180,40 @@ int main(void)
     /* USER CODE END WHILE */
 
     /* USER CODE BEGIN 3 */
+#if BOARD_A_ENABLE
+    /* 板子A：每 1 秒采集一次 LM75A 温度并通过 CAN 发送 */
+    if ((HAL_GetTick() - a_last_sample_tick) >= TEMP_SAMPLE_INTERVAL)
+    {
+      a_last_sample_tick = HAL_GetTick();
+      if (LM75A_read_temperature(&hi2c1, &a_temperature_x100) == HAL_OK)
+      {
+        if (CAN_TEMP_set(&hcan, a_temperature_x100) == HAL_OK)
+        {
+          UART_PrintTemperature("A: ", a_temperature_x100);
+        }
+      }
+    }
+#endif
+
+#if BOARD_B_ENABLE
+    /* 板子B：接收 CAN 温度，OLED 实时显示，按保存周期写入 W25Q64 */
+    if (CAN_TEMP_receive(&hcan, &b_temperature_x100) == HAL_OK)
+    {
+      OLED_ShowTemperature(b_temperature_x100);
+      UART_PrintTemperature("B: ", b_temperature_x100);
+
+      if (b_flash_ready &&
+          ((HAL_GetTick() - b_last_save_tick) >= TEMP_SAVE_INTERVAL))
+      {
+        b_last_save_tick = HAL_GetTick();
+        if (TEMPLOG_save(&hspi1, b_temperature_x100) == HAL_OK)
+        {
+          UART_SendText("Saved\r\n");
+        }
+      }
+    }
+#endif
+    HAL_Delay(10);
   }
   /* USER CODE END 3 */
 }
@@ -356,7 +451,88 @@ static void MX_GPIO_Init(void)
 }
 
 /* USER CODE BEGIN 4 */
+#if BOARD_B_ENABLE
+/* 在 OLED 第 0 页显示温度，固定宽度覆盖，避免旧字符残留 */
+static void OLED_ShowTemperature(int16_t temperature_x100)
+{
+    char number[16];
+    char line[24];
+    int32_t temp = temperature_x100;
+    uint32_t magnitude;
 
+    if (temp < 0)
+    {
+        magnitude = (uint32_t)(-temp);
+    }
+    else
+    {
+        magnitude = (uint32_t)temp;
+    }
+
+    snprintf(number, sizeof(number), "%s%lu.%02lu",
+             (temp < 0) ? "-" : "",
+             (unsigned long)(magnitude / 100U),
+             (unsigned long)(magnitude % 100U));
+    snprintf(line, sizeof(line), "TEMP:%7s C", number);
+
+    OLED_show_string(0, 0, line);
+}
+
+/* 上电显示最近一条历史温度数据 */
+static void OLED_ShowHistory(void)
+{
+    uint16_t count = TEMPLOG_getcount();
+    int16_t temperature = 0;
+
+    if ((count == 0U) ||
+        (TEMPLOG_read(&hspi1, (uint16_t)(count - 1U), &temperature) != HAL_OK))
+    {
+        OLED_show_string(0, 0, "TEMP:--- C");
+        return;
+    }
+
+    OLED_ShowTemperature(temperature);
+}
+#endif
+
+static void UART_SendText(const char *text)
+{
+    if (text == NULL)
+    {
+        return;
+    }
+
+    HAL_UART_Transmit(
+        &huart1,
+        (uint8_t *)text,
+        (uint16_t)strlen(text),
+        1000U
+    );
+}
+
+
+/* 输出温度，temperature_x100的单位为0.01 */
+static void UART_PrintTemperature(const char *prefix,int16_t temperature_x100)
+{
+    char buffer[64];
+
+    int32_t temp = temperature_x100;
+    uint32_t magnitude;
+
+    if (temp < 0)
+        magnitude = (uint32_t)(-temp);
+    else
+        magnitude = (uint32_t)temp;
+
+    snprintf(buffer, sizeof(buffer),
+             "%s%s%lu.%02lu C\r\n",
+             prefix,
+             (temp < 0) ? "-" : "",
+             (unsigned long)(magnitude / 100),
+             (unsigned long)(magnitude % 100));
+
+    UART_SendText(buffer);
+}
 /* USER CODE END 4 */
 
 /**

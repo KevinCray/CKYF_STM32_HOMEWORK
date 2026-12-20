@@ -53,7 +53,7 @@ HAL_StatusTypeDef OLED_write_data(const uint8_t *data, uint8_t length)
  */
 HAL_StatusTypeDef OLED_set_cursor(uint8_t page/*页数*/, uint8_t column/*列号*/)
 {
-    if (page > OLED_PAGE || column > OLED_WIDTH)
+    if (page >= OLED_PAGE || column >= OLED_WIDTH)
     {
         return HAL_ERROR;
     }
@@ -135,10 +135,12 @@ HAL_StatusTypeDef OLED_init(void)
 
         0xA6,        // 正常显示，不反色
 
-        0x2E         // 禁止屏幕滚动
+        0x2E,        // 禁止屏幕滚动
+
+        0xAF         // 开启显示
     };
 
-    if (HAL_I2C_Master_Transmit(&hi2c1, OLED_ADDRESS, initCommand, 26, 100) != HAL_OK)
+    if (HAL_I2C_Master_Transmit(&hi2c1, OLED_ADDRESS, initCommand, sizeof(initCommand), 100) != HAL_OK)
     {
         return HAL_ERROR;
     }
@@ -205,6 +207,11 @@ HAL_StatusTypeDef OLED_display_char(uint8_t x /*字符列坐标*/, uint8_t page,
         }
         index ++;
     }
+
+    if (OLED_FontChars[index] == '\0')
+    {
+        return HAL_ERROR;   //字库里没有这个字符喵
+    }
     
     uint8_t display_buffer[6] = {0};
     
@@ -227,7 +234,7 @@ HAL_StatusTypeDef OLED_display_char(uint8_t x /*字符列坐标*/, uint8_t page,
 
 HAL_StatusTypeDef OLED_show_string(uint8_t x, uint8_t page, const char * str)
 {
-    if (str == NULL || page > OLED_PAGE)  //检查字符串指针是否合法喵
+    if (str == NULL || page >= OLED_PAGE)  //检查字符串指针是否合法喵
     {
         return HAL_ERROR;
     }

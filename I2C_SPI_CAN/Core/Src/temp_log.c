@@ -139,7 +139,7 @@ HAL_StatusTypeDef TEMPLOG_save(SPI_HandleTypeDef *hspi, int16_t temperaturex100)
     //下面转换温度数据喵
     stored_temp = (uint16_t)((uint32_t)temperaturex100 + TEMP_OFFSET);
     write_data[0] = (uint8_t)(stored_temp & 0xff);  //先存储的是低位喵
-    write_data[1] = (uint8_t)(stored_temp << 8);
+    write_data[1] = (uint8_t)(stored_temp >> 8);
     write_data[2] = TEMP_MARKER_1;
     write_data[3] = TEMP_MARKER_2;  //数据标志喵
 
@@ -161,7 +161,7 @@ HAL_StatusTypeDef TEMPLOG_read(SPI_HandleTypeDef *hspi, uint16_t data_index, int
 {
     uint16_t slot;
     uint16_t stored_temp;
-    uint16_t valid_index;   //有效数据计数器喵
+    uint16_t valid_index = 0;   //有效数据计数器喵
     uint32_t address;
     uint8_t  data[TEMP_LOG_SIZE];
     HAL_StatusTypeDef status;
@@ -178,7 +178,7 @@ HAL_StatusTypeDef TEMPLOG_read(SPI_HandleTypeDef *hspi, uint16_t data_index, int
     }
 
     //下面是遍历数据的部分喵
-    for (slot = 0; slot < data_index; slot++)
+    for (slot = 0; slot < TEMP_MAX_LOG; slot++)
     {
         address = TEMP_BASE_ADDRESS + ((uint32_t)slot * TEMP_LOG_SIZE);
         

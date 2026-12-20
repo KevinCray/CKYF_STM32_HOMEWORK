@@ -28,7 +28,7 @@ HAL_StatusTypeDef LM75A_read_temperature(I2C_HandleTypeDef *hi2c, int16_t *tempe
         LM75A_TIMEOUT
     );
 
-    if (read_status == HAL_ERROR)
+    if (read_status != HAL_OK)
     {
         return HAL_ERROR;
     }

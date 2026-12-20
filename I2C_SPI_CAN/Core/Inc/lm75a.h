@@ -7,6 +7,6 @@
 #define LM75A_TEMP_REG 0x00
 #define LM75A_TIMEOUT 100
 
-
+HAL_StatusTypeDef LM75A_read_temperature(I2C_HandleTypeDef *hi2c, int16_t *temperature);
 
 #endif

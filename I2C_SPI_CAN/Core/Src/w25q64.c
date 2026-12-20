@@ -53,7 +53,7 @@ static HAL_StatusTypeDef W25Q64_wait_busy(SPI_HandleTypeDef *hspi, uint32_t time
             return HAL_ERROR;
         }
         
-        if (status == 0)
+        if ((status & 0x01U) == 0U)
         {
             return HAL_OK;
         }
@@ -217,7 +217,7 @@ HAL_StatusTypeDef W25Q64_page_write(SPI_HandleTypeDef *hspi, uint32_t write_addr
         return HAL_ERROR;
     }
     
-    if ((write_address % W25Q64_PAGESIZE) + data_length >= W25Q64_PAGESIZE)
+    if ((write_address % W25Q64_PAGESIZE) + data_length > W25Q64_PAGESIZE)
     {
         return HAL_ERROR;   
     }
@@ -238,10 +238,12 @@ HAL_StatusTypeDef W25Q64_page_write(SPI_HandleTypeDef *hspi, uint32_t write_addr
 
     /*0x02是page program 指令，将24位地址拆开喵*/
     command[0] = 0x02;
-    command[1] = (uint8_t)(write_address<<16);//先发高位！！！
-    command[2] = (uint8_t)(write_address<<8);
+    command[1] = (uint8_t)(write_address >> 16);//先发高位！！！
+    command[2] = (uint8_t)(write_address >> 8);
     command[3] = (uint8_t)(write_address);
-   
+
+    W25Q64_CS_LOW();    //先选中flash才能写入喵
+
     status = HAL_SPI_Transmit(hspi, command, 4, 100);   //先只发指令喵
 
     if (status == HAL_OK)
@@ -295,7 +297,7 @@ HAL_StatusTypeDef W25Q64_read_data(SPI_HandleTypeDef *hspi, uint32_t address, ui
     /*下面是读取数据的部分喵*/
     uint16_t already_read = 0;
 
-    while (status == HAL_OK && status <= data_length)
+    while ((status == HAL_OK) && (already_read < data_length))
     {
         uint16_t left = data_length - already_read;
         if (left >= sizeof(dummy))  //注意注意！！！transmitreceive要求收发长度相同喵！！！

@@ -17,6 +17,7 @@ HAL_StatusTypeDef CAN_TEMP_init(CAN_HandleTypeDef *hcan)
     
     filter.FilterBank = 0;  //使用过滤器组0喵！（有14个）
     filter.FilterMode = CAN_FILTERMODE_IDMASK;  //使用标识符屏蔽喵
+    filter.FilterScale = CAN_FILTERSCALE_32BIT; //使用32位过滤器喵
     filter.FilterFIFOAssignment = CAN_FILTER_FIFO0; //收数据到fifo0
     
     filter.FilterIdHigh = (uint16_t)(CAN_TEMP_ID << 5); //注意5位，id在高位喵
@@ -89,6 +90,10 @@ HAL_StatusTypeDef CAN_TEMP_receive(CAN_HandleTypeDef *hcan, int16_t *temperature
     }
     
     status = HAL_CAN_GetRxMessage(hcan, CAN_RX_FIFO0, &rxheader, rxbuffer);
+    if (status != HAL_OK)
+    {
+        return HAL_ERROR;
+    }
 
     //接下来检查数据喵
     if (rxheader.IDE != CAN_ID_STD )
