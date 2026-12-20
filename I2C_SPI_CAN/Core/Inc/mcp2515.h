@@ -16,4 +16,7 @@ HAL_StatusTypeDef MCP2515_send(SPI_HandleTypeDef *hspi, uint16_t stdid, const ui
 /* 接收一帧：无数据返回 HAL_BUSY；收到后 stdid/data/length 输出 */
 HAL_StatusTypeDef MCP2515_receive(SPI_HandleTypeDef *hspi, uint16_t *stdid, uint8_t *data, uint8_t *length);
 
+/* 读单个寄存器（调试用） */
+HAL_StatusTypeDef MCP2515_read_register(SPI_HandleTypeDef *hspi, uint8_t reg, uint8_t *value);
+
 #endif

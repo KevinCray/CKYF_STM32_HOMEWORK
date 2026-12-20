@@ -11,6 +11,10 @@
 
 extern I2C_HandleTypeDef hi2c1;
 
+/* 常见 SSD1306 模块地址：0x78(0x3C<<1) 或 0x7A(0x3D<<1)，上电探测后使用实际地址 */
+#define OLED_ADDRESS_ALT 0x7AU
+static uint16_t oled_i2c_addr = OLED_ADDRESS;
+
 /**
  * @brief 这个函数用来向oled发送指令喵
  */
@@ -23,7 +27,7 @@ HAL_StatusTypeDef OLED_write_command(uint8_t command)
 
     return HAL_I2C_Master_Transmit(
         &hi2c1,
-        OLED_ADDRESS,
+        oled_i2c_addr,
         txbuffer,
         2,
         100
@@ -45,7 +49,7 @@ HAL_StatusTypeDef OLED_write_data(const uint8_t *data, uint8_t length)
     txbuffer[0] = 0x40; //显示控制字节喵
     memcpy(&txbuffer[1]/*开始放数据的位置*/ ,data, length);
 
-    return HAL_I2C_Master_Transmit(&hi2c1, OLED_ADDRESS, txbuffer, length+1, 100);
+    return HAL_I2C_Master_Transmit(&hi2c1, oled_i2c_addr, txbuffer, length+1, 100);
 }
 
 /**
@@ -64,7 +68,7 @@ HAL_StatusTypeDef OLED_set_cursor(uint8_t page/*页数*/, uint8_t column/*列号
     txbuffer[2] = 0x0F & column;     //取列号的低四位先发
     txbuffer[3] = 0x10 | (column >> 4); //取高四位，注意有格式 0001 xxxx喵
 
-    return HAL_I2C_Master_Transmit(&hi2c1, OLED_ADDRESS, txbuffer, 4, 100);
+    return HAL_I2C_Master_Transmit(&hi2c1, oled_i2c_addr, txbuffer, 4, 100);
 }
 
 /**
@@ -96,7 +100,15 @@ HAL_StatusTypeDef OLED_init(void)
 {
     HAL_Delay(20);  //等待上电后稳定喵
 
-    if (HAL_I2C_IsDeviceReady(&hi2c1, OLED_ADDRESS, 3, 100) != HAL_OK)
+    if (HAL_I2C_IsDeviceReady(&hi2c1, OLED_ADDRESS, 3, 100) == HAL_OK)
+    {
+        oled_i2c_addr = OLED_ADDRESS;
+    }
+    else if (HAL_I2C_IsDeviceReady(&hi2c1, OLED_ADDRESS_ALT, 3, 100) == HAL_OK)
+    {
+        oled_i2c_addr = OLED_ADDRESS_ALT;
+    }
+    else
     {
         return HAL_ERROR;
     }
@@ -140,7 +152,7 @@ HAL_StatusTypeDef OLED_init(void)
         0xAF         // 开启显示
     };
 
-    if (HAL_I2C_Master_Transmit(&hi2c1, OLED_ADDRESS, initCommand, sizeof(initCommand), 100) != HAL_OK)
+    if (HAL_I2C_Master_Transmit(&hi2c1, oled_i2c_addr, initCommand, sizeof(initCommand), 100) != HAL_OK)
     {
         return HAL_ERROR;
     }
