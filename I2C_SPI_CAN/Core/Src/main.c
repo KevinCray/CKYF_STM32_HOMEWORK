@@ -135,12 +135,8 @@ int main(void)
   MX_SPI1_Init();
   /* USER CODE BEGIN 2 */
 #if (BOARD_A_ENABLE || BOARD_B_ENABLE)
-  /* CAN 初始化喵 */
-  if (CAN_TEMP_init(&hcan) != HAL_OK)
-  {
-    Error_Handler();
-  }
-  if (HAL_CAN_Start(&hcan) != HAL_OK)
+  /* CAN 模块初始化喵 */
+  if (CAN_TEMP_init(&hspi1) != HAL_OK)
   {
     Error_Handler();
   }
@@ -187,7 +183,7 @@ int main(void)
       a_last_sample_tick = HAL_GetTick();
       if (LM75A_read_temperature(&hi2c1, &a_temperature_x100) == HAL_OK)
       {
-        if (CAN_TEMP_set(&hcan, a_temperature_x100) == HAL_OK)
+        if (CAN_TEMP_set(&hspi1, a_temperature_x100) == HAL_OK)
         {
           UART_PrintTemperature("A: ", a_temperature_x100);
         }
@@ -197,7 +193,7 @@ int main(void)
 
 #if BOARD_B_ENABLE
     /* 板子B：接收 CAN 温度，OLED 实时显示，按保存周期写入 W25Q64 */
-    if (CAN_TEMP_receive(&hcan, &b_temperature_x100) == HAL_OK)
+    if (CAN_TEMP_receive(&hspi1, &b_temperature_x100) == HAL_OK)
     {
       OLED_ShowTemperature(b_temperature_x100);
       UART_PrintTemperature("B: ", b_temperature_x100);

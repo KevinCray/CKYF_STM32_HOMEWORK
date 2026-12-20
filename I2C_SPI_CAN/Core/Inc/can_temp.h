@@ -5,8 +5,9 @@
 
 #define CAN_TEMP_ID 0x123
 
-HAL_StatusTypeDef CAN_TEMP_init(CAN_HandleTypeDef *hcan);
-HAL_StatusTypeDef CAN_TEMP_set(CAN_HandleTypeDef *hcan, int16_t temperaturex100);
-HAL_StatusTypeDef CAN_TEMP_receive(CAN_HandleTypeDef *hcan, int16_t *temperaturex100);
+/* MCP2515 方案：通过 SPI1 收发温度数据 */
+HAL_StatusTypeDef CAN_TEMP_init(SPI_HandleTypeDef *hspi);
+HAL_StatusTypeDef CAN_TEMP_set(SPI_HandleTypeDef *hspi, int16_t temperaturex100);
+HAL_StatusTypeDef CAN_TEMP_receive(SPI_HandleTypeDef *hspi, int16_t *temperaturex100);
 
 #endif
