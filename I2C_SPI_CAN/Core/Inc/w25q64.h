@@ -8,6 +8,7 @@
 #define W25Q64_CS_PIN  GPIO_PIN_0
 
 HAL_StatusTypeDef W25Q64_read_status(SPI_HandleTypeDef *hspi, uint8_t *status);
+HAL_StatusTypeDef W25Q64_ReadJEDECID(SPI_HandleTypeDef *hspi, uint8_t id[3]);
 HAL_StatusTypeDef W25Q64_write_enable(SPI_HandleTypeDef *hspi);
 HAL_StatusTypeDef W25Q64_erase_sector(SPI_HandleTypeDef *hspi, uint32_t address);
 HAL_StatusTypeDef W25Q64_page_write(SPI_HandleTypeDef *hspi, uint32_t write_address, uint8_t * data, uint16_t data_length);

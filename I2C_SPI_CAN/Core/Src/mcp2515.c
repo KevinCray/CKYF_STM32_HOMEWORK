@@ -125,6 +125,15 @@ static HAL_StatusTypeDef mcp2515_set_mode(SPI_HandleTypeDef *hspi, uint8_t reqop
     return HAL_TIMEOUT;
 }
 
+HAL_StatusTypeDef MCP2515_read_register(SPI_HandleTypeDef *hspi, uint8_t reg, uint8_t *value)
+{
+    if (value == NULL)
+    {
+        return HAL_ERROR;
+    }
+    return mcp2515_read_regs(hspi, reg, value, 1U);
+}
+
 HAL_StatusTypeDef MCP2515_init(SPI_HandleTypeDef *hspi)
 {
     GPIO_InitTypeDef gpio = {0};

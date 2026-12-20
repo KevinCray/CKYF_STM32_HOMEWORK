@@ -22,10 +22,12 @@
 /* Private includes ----------------------------------------------------------*/
 /* USER CODE BEGIN Includes */
 #include "oled.h"
+#include "stm32f1xx_hal_def.h"
 #include "w25q64.h"
 #include "temp_log.h"
 #include "lm75a.h"
 #include "can_temp.h"
+#include "mcp2515.h"
 #include "stm32f1xx_hal_i2c.h"
 #include "stm32f1xx_hal_can.h"
 #include "stdio.h"
@@ -39,10 +41,10 @@
 
 /* Private define ------------------------------------------------------------*/
 /* USER CODE BEGIN PD */
-#define TEMP_SAMPLE_INTERVAL 1000U
-#define TEMP_SAVE_INTERVAL   10000U
+#define TEMP_SAMPLE_INTERVAL 5000
+#define TEMP_SAVE_INTERVAL   10000
 
-#define BOARD_A_ENABLE 1    /* 板子A：采集温度 -> CAN 发送 */
+#define BOARD_A_ENABLE 0    /* 板子A：采集温度 -> CAN 发送 */
 #define BOARD_B_ENABLE 1    /* 板子B：CAN 接收 -> 掉电存储 + OLED 显示 */
 /* USER CODE END PD */
 
@@ -68,6 +70,7 @@ static uint32_t a_last_sample_tick = 0U;
 #endif
 #if BOARD_B_ENABLE
 static uint8_t b_flash_ready = 0U;
+static uint8_t b_oled_ready = 0U;
 static uint32_t b_last_save_tick = 0U;
 #endif
 /* USER CODE END PV */
@@ -84,6 +87,7 @@ static void MX_SPI1_Init(void);
 #if BOARD_B_ENABLE
 static void OLED_ShowTemperature(int16_t temperature_x100);
 static void OLED_ShowHistory(void);
+static void UART_print_history(void);
 #endif
 static void UART_SendText(const char *text);
 static void UART_PrintTemperature(const char *prefix, int16_t temperature_x100);
@@ -134,14 +138,6 @@ int main(void)
   MX_CAN_Init();
   MX_SPI1_Init();
   /* USER CODE BEGIN 2 */
-#if (BOARD_A_ENABLE || BOARD_B_ENABLE)
-  /* CAN 模块初始化喵 */
-  if (CAN_TEMP_init(&hspi1) != HAL_OK)
-  {
-    Error_Handler();
-  }
-#endif
-
 #if BOARD_A_ENABLE
   /*板子a喵*/
   a_last_sample_tick = HAL_GetTick();
@@ -149,21 +145,64 @@ int main(void)
 #endif
 
 #if BOARD_B_ENABLE
-  /*板子b喵*/
-  if (OLED_init() != HAL_OK)
+  /* 先初始化 OLED喵 */
+  if (OLED_init() == HAL_OK)
   {
-    Error_Handler();
+    b_oled_ready = 1U; 
+    OLED_show_string(0, 0, "TEMP:--- C");   
+    UART_SendText("OLED Init OK\r\n");
   }
+  else
+  {
+    UART_SendText("OLED Init Failed\r\n");
+  }
+#endif
+
+#if (BOARD_A_ENABLE || BOARD_B_ENABLE)
+  if (CAN_TEMP_init(&hspi1) != HAL_OK)
+  {
+    uint8_t can_stat = 0U;
+    uint8_t can_ctrl = 0U;
+    char debug_buf[48];
+
+    UART_SendText("CAN Init Failed\r\n");
+    if ((MCP2515_read_register(&hspi1, 0x0EU, &can_stat) == HAL_OK) &&
+        (MCP2515_read_register(&hspi1, 0x0FU, &can_ctrl) == HAL_OK))
+    {
+      snprintf(debug_buf, sizeof(debug_buf), "CAN STAT:%02X CTRL:%02X\r\n",(unsigned int)can_stat, (unsigned int)can_ctrl);
+      UART_SendText(debug_buf);
+    }
+  }
+  else
+  {
+    UART_SendText("CAN Init OK\r\n");
+  }
+#endif
+
+#if BOARD_B_ENABLE
   if (TEMPLOG_init(&hspi1) == HAL_OK)
   {
     b_flash_ready = 1U;
     UART_SendText("Flash Init OK\r\n");
-    OLED_ShowHistory();               /* 上电显示历史数据 */
+    UART_print_history();
+    if (b_oled_ready)
+    {
+      OLED_ShowHistory();               /* 上电显示历史数据喵 */
+    }
   }
   else
   {
+    uint8_t flash_id[3] = {0};
+    char debug_buf[48];
+
     UART_SendText("Flash Init Failed\r\n");
-    OLED_show_string(0, 0, "TEMP:--- C");
+    if (W25Q64_ReadJEDECID(&hspi1, flash_id) == HAL_OK) //在失败的情况下读取id喵
+    {
+      snprintf(debug_buf, sizeof(debug_buf), "Flash ID: %02X %02X %02X\r\n",
+               (unsigned int)flash_id[0], (unsigned int)flash_id[1],
+               (unsigned int)flash_id[2]);
+      UART_SendText(debug_buf);
+    }
   }
   b_last_save_tick = HAL_GetTick();
 #endif
@@ -192,19 +231,21 @@ int main(void)
 #endif
 
 #if BOARD_B_ENABLE
-    /* 板子B：接收 CAN 温度，OLED 实时显示，按保存周期写入 W25Q64 */
+    /* 板子B：接收 CAN+OLED 实时显示，按保存周期写入喵 */
     if (CAN_TEMP_receive(&hspi1, &b_temperature_x100) == HAL_OK)
     {
-      OLED_ShowTemperature(b_temperature_x100);
-      UART_PrintTemperature("B: ", b_temperature_x100);
+      if (b_oled_ready)
+      {
+        OLED_ShowTemperature(b_temperature_x100);
+      }
+      UART_PrintTemperature("temp: ", b_temperature_x100);
 
-      if (b_flash_ready &&
-          ((HAL_GetTick() - b_last_save_tick) >= TEMP_SAVE_INTERVAL))
+      if (b_flash_ready &&((HAL_GetTick() - b_last_save_tick) >= TEMP_SAVE_INTERVAL))
       {
         b_last_save_tick = HAL_GetTick();
-        if (TEMPLOG_save(&hspi1, b_temperature_x100) == HAL_OK)
+        if (TEMPLOG_save(&hspi1, b_temperature_x100) == HAL_OK) //10喵1次
         {
-          UART_SendText("Saved\r\n");
+          UART_SendText("Saved!!!\r\n");
         }
       }
     }
@@ -458,11 +499,11 @@ static void OLED_ShowTemperature(int16_t temperature_x100)
 
     if (temp < 0)
     {
-        magnitude = (uint32_t)(-temp);
+      magnitude = (uint32_t)(-temp);
     }
     else
     {
-        magnitude = (uint32_t)temp;
+      magnitude = (uint32_t)temp;
     }
 
     snprintf(number, sizeof(number), "%s%lu.%02lu",
@@ -480,14 +521,41 @@ static void OLED_ShowHistory(void)
     uint16_t count = TEMPLOG_getcount();
     int16_t temperature = 0;
 
-    if ((count == 0U) ||
-        (TEMPLOG_read(&hspi1, (uint16_t)(count - 1U), &temperature) != HAL_OK))
+    if ((count >= 5))
     {
-        OLED_show_string(0, 0, "TEMP:--- C");
-        return;
+      TEMPLOG_read(&hspi1, (uint16_t)(count - 1U), &temperature);
+    }
+    else
+    {
+      OLED_show_string(0, 0, "TEMP:--- C");
+      return;
     }
 
     OLED_ShowTemperature(temperature);
+}
+
+/**
+ * @brief 这个函数在每次上电显示3历史温度数据喵
+ */
+static void UART_print_history(void)
+{
+  uint16_t count = TEMPLOG_getcount();  //先获取已记录数据喵
+  if (count == 0)
+  {
+    UART_SendText("NO HISTORY");
+    return;
+  }
+  
+  for (uint16_t i = 0; i < count; i++)
+  {
+    int16_t temperature = 0;
+    if (TEMPLOG_read(&hspi1, i, &temperature) == HAL_OK)
+    {
+      UART_PrintTemperature("HISTORY", temperature);
+    }
+    
+  }
+  
 }
 #endif
 
@@ -502,12 +570,12 @@ static void UART_SendText(const char *text)
         &huart1,
         (uint8_t *)text,
         (uint16_t)strlen(text),
-        1000U
+        1000
     );
 }
 
 
-/* 输出温度，temperature_x100的单位为0.01 */
+/* 输出温度，temperature_x100的单位为0.01喵*/
 static void UART_PrintTemperature(const char *prefix,int16_t temperature_x100)
 {
     char buffer[64];
