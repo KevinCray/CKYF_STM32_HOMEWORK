@@ -91,10 +91,38 @@ HAL_StatusTypeDef CAN_TEMP_receive(CAN_HandleTypeDef *hcan, int16_t *temperature
     status = HAL_CAN_GetRxMessage(hcan, CAN_RX_FIFO0, &rxheader, rxbuffer);
 
     //接下来检查数据喵
-    if (rxheader.IDE != )
+    if (rxheader.IDE != CAN_ID_STD )
     {
-        /* code */
+        return HAL_ERROR;
     }
     
+    if (rxheader.RTR != CAN_RTR_DATA)
+    {
+        return HAL_ERROR;
+    }
+    
+    if (rxheader.StdId != CAN_TEMP_ID)
+    {
+        return HAL_ERROR;
+    }
+    
+    if (rxheader.DLC != 2)
+    {
+        return HAL_ERROR;
+    }
+    
+    //接下来转换数据喵
+    rawtempdata = ((uint16_t)rxbuffer[0] << 8) | ((uint16_t)rxbuffer[1]);
+    if ((rawtempdata & 0x8000) != 0) //bit15为一，说明是负数
+    {
+        signed_temp = (int32_t)rawtempdata - 65536;  //防止减法时溢出，减法前必须转换成32位喵
+    }
+    else
+    {
+        signed_temp = rawtempdata;
+    }
+
+    *temperaturex100 = (int16_t)signed_temp;
+    return HAL_OK;
 }
 
