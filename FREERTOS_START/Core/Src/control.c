@@ -24,6 +24,7 @@ osStatus_t INPUT_switch_status(void)
             break;
         case SERVO_MODE_HANDLE:
             control_state.servo_mode = SERVO_MODE_UART;
+            break;
         default:
             control_state.servo_mode = SERVO_MODE_RESET;
             break;
@@ -48,4 +49,19 @@ osStatus_t INPUT_manual_angle(uint16_t angel)
     return osOK;
 }
 
+/**
+ * @brief   这个函数用来获取当前的操作模式结构体喵
+ */
+osStatus_t INPUT_get_state(control_state_t *state)
+{
+    osStatus_t status = osMutexAcquire(control_mutex, osWaitForever);
+    if (status != osOK)
+    {
+        return status;
+    }
 
+    *state = control_state;
+    osMutexRelease(control_mutex);
+    
+    return osOK;
+}

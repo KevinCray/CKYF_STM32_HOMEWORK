@@ -24,6 +24,7 @@
 #include "stm32f1xx_hal_adc.h"
 #include "stm32f1xx_hal_def.h"
 #include "stm32f1xx_hal_gpio.h"
+#include "stm32f1xx_hal_tim.h"
 #include "task.h"
 #include "main.h"
 #include "cmsis_os.h"
@@ -31,6 +32,7 @@
 /* Private includes ----------------------------------------------------------*/
 /* USER CODE BEGIN Includes */
 #include "control.h"
+#include "tim.h"
 /* USER CODE END Includes */
 
 /* Private typedef -----------------------------------------------------------*/
@@ -54,8 +56,16 @@ osThreadId_t input_task_handle;
 const osThreadAttr_t input_task_attr ={
   .name = "input_task",
   .stack_size = 1024,
+  .priority = (osPriority_t) osPriorityNormal
+};
+
+osThreadId_t servo_task_handle;
+const osThreadAttr_t servo_task_attr ={
+  .name = "servo_task",
+  .stack_size = 1024,
   .priority = (osPriority_t) osPriorityAboveNormal
 };
+
 /* USER CODE END Variables */
 /* Definitions for defaultTask */
 osThreadId_t defaultTaskHandle;
@@ -68,6 +78,7 @@ const osThreadAttr_t defaultTask_attributes = {
 /* Private function prototypes -----------------------------------------------*/
 /* USER CODE BEGIN FunctionPrototypes */
 void start_input_task(void *argument);
+void start_servo_task(void *argument);
 /* USER CODE END FunctionPrototypes */
 
 void StartDefaultTask(void *argument);
@@ -118,6 +129,7 @@ void MX_FREERTOS_Init(void) {
 
   /* USER CODE BEGIN RTOS_THREADS */
   input_task_handle = osThreadNew(start_input_task, NULL, &input_task_attr);
+  servo_task_handle = osThreadNew(start_servo_task, NULL, &servo_task_attr);
   /* USER CODE END RTOS_THREADS */
 
   /* USER CODE BEGIN RTOS_EVENTS */
@@ -134,7 +146,6 @@ void MX_FREERTOS_Init(void) {
   */
 void start_input_task(void *argument)
 {
-  (void)argument;
   uint32_t wake_time_count = osKernelGetTickCount();  //用于计算下一次唤醒时间喵
   uint16_t key_sanple_count = 0;  //按键的采样次数，采集满3次就行了喵
   uint32_t adc_wake_loop_count = 0; //三个采样一次喵
@@ -190,6 +201,45 @@ void start_input_task(void *argument)
     osDelayUntil(wake_time_count);
   }
 
+}
+
+void start_servo_task(void *argument)
+{
+  uint16_t target_angel;
+  control_state_t control_servo_state;
+  uint16_t pulse;
+
+  HAL_TIM_PWM_Start(&htim2, TIM_CHANNEL_2);
+  __HAL_TIM_SetCompare(&htim2,TIM_CHANNEL_2,1500);
+
+  for (;;)
+  {
+    INPUT_get_state(&control_servo_state);
+    
+    switch (control_servo_state.servo_mode)
+    {
+    case SERVO_MODE_HANDLE:
+      target_angel = control_servo_state.target_angle;
+      break;
+    case SERVO_MODE_UART:
+      target_angel = control_servo_state.host_angle;
+      break;
+    default:
+      target_angel = 90;
+      break;
+    }
+
+    if (target_angel > 180)
+    {
+      target_angel = 180;
+    }
+    pulse = 500 + target_angel * 2000/180;
+
+    __HAL_TIM_SetCompare(&htim2, TIM_CHANNEL_2, pulse);
+
+    
+  }
+  
 }
 
 /* USER CODE END Header_StartDefaultTask */

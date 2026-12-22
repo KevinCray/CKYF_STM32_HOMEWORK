@@ -27,5 +27,6 @@ extern osMutexId_t control_mutex;
 
 osStatus_t INPUT_manual_angle(uint16_t angel);
 osStatus_t INPUT_switch_status(void);
+osStatus_t INPUT_get_state(control_state_t *state);
 
 #endif
