@@ -22,6 +22,10 @@ typedef struct{
     uint16_t host_angle;  // 上位机发送的角度喵
 } control_state_t;
 
-extern control_state_t;
+extern control_state_t control_state;
+extern osMutexId_t control_mutex;
+
+osStatus_t INPUT_manual_angle(uint16_t angel);
+osStatus_t INPUT_switch_status(void);
 
 #endif

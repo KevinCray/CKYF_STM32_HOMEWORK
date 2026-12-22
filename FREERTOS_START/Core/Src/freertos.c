@@ -19,12 +19,18 @@
 
 /* Includes ------------------------------------------------------------------*/
 #include "FreeRTOS.h"
+#include "adc.h"
+#include "cmsis_os2.h"
+#include "stm32f1xx_hal_adc.h"
+#include "stm32f1xx_hal_def.h"
+#include "stm32f1xx_hal_gpio.h"
 #include "task.h"
 #include "main.h"
+#include "cmsis_os.h"
 
 /* Private includes ----------------------------------------------------------*/
 /* USER CODE BEGIN Includes */
-
+#include "control.h"
 /* USER CODE END Includes */
 
 /* Private typedef -----------------------------------------------------------*/
@@ -44,13 +50,29 @@
 
 /* Private variables ---------------------------------------------------------*/
 /* USER CODE BEGIN Variables */
-
+osThreadId_t input_task_handle;
+const osThreadAttr_t input_task_attr ={
+  .name = "input_task",
+  .stack_size = 1024,
+  .priority = (osPriority_t) osPriorityAboveNormal
+};
 /* USER CODE END Variables */
+/* Definitions for defaultTask */
+osThreadId_t defaultTaskHandle;
+const osThreadAttr_t defaultTask_attributes = {
+  .name = "defaultTask",
+  .stack_size = 128 * 4,
+  .priority = (osPriority_t) osPriorityNormal,
+};
 
 /* Private function prototypes -----------------------------------------------*/
 /* USER CODE BEGIN FunctionPrototypes */
-
+void start_input_task(void *argument);
 /* USER CODE END FunctionPrototypes */
+
+void StartDefaultTask(void *argument);
+
+void MX_FREERTOS_Init(void); /* (MISRA C 2004 rule 8.1) */
 
 /* Hook prototypes */
 void vApplicationStackOverflowHook(xTaskHandle xTask, signed char *pcTaskName);
@@ -63,6 +85,124 @@ void vApplicationStackOverflowHook(xTaskHandle xTask, signed char *pcTaskName)
    called if a stack overflow is detected. */
 }
 /* USER CODE END 4 */
+
+/**
+  * @brief  FreeRTOS initialization
+  * @param  None
+  * @retval None
+  */
+void MX_FREERTOS_Init(void) {
+  /* USER CODE BEGIN Init */
+
+  /* USER CODE END Init */
+
+  /* USER CODE BEGIN RTOS_MUTEX */
+  control_mutex = osMutexNew(NULL); //使用默认属性喵
+  /* USER CODE END RTOS_MUTEX */
+
+  /* USER CODE BEGIN RTOS_SEMAPHORES */
+  /* add semaphores, ... */
+  /* USER CODE END RTOS_SEMAPHORES */
+
+  /* USER CODE BEGIN RTOS_TIMERS */
+  /* start timers, add new ones, ... */
+  /* USER CODE END RTOS_TIMERS */
+
+  /* USER CODE BEGIN RTOS_QUEUES */
+  /* add queues, ... */
+  /* USER CODE END RTOS_QUEUES */
+
+  /* Create the thread(s) */
+  /* creation of defaultTask */
+  defaultTaskHandle = osThreadNew(StartDefaultTask, NULL, &defaultTask_attributes);
+
+  /* USER CODE BEGIN RTOS_THREADS */
+  input_task_handle = osThreadNew(start_input_task, NULL, &input_task_attr);
+  /* USER CODE END RTOS_THREADS */
+
+  /* USER CODE BEGIN RTOS_EVENTS */
+  /* add events, ... */
+  /* USER CODE END RTOS_EVENTS */
+
+}
+
+/* USER CODE BEGIN Header_StartDefaultTask */
+/**
+  * @brief  Function implementing the defaultTask thread.
+  * @param  argument: Not used
+  * @retval None
+  */
+void start_input_task(void *argument)
+{
+  (void)argument;
+  uint32_t wake_time_count = osKernelGetTickCount();  //用于计算下一次唤醒时间喵
+  uint16_t key_sanple_count = 0;  //按键的采样次数，采集满3次就行了喵
+  uint32_t adc_wake_loop_count = 0; //三个采样一次喵
+  uint16_t adc_value = 0;
+  uint16_t angle = 90;
+  GPIO_PinState key_status = GPIO_PIN_SET;
+  GPIO_PinState key_stable = GPIO_PIN_SET;
+
+  for(;;)
+  {
+    //按键扫描部分
+    GPIO_PinState last_pinstate = HAL_GPIO_ReadPin(GPIO_KEY_GPIO_Port, GPIO_KEY_Pin);
+    if (last_pinstate != key_status)
+    {
+      key_status = last_pinstate;
+      key_sanple_count = 1; //如果是第一次遇到电平变化，就配置1，如果按键抖动，直接重新计数喵
+    }
+    else
+    {
+      if (key_sanple_count < 3)
+      {
+        key_sanple_count ++;  //状态保持，加一喵
+      }
+    }
+
+    if (key_sanple_count >= 3 && key_status != key_stable)  //防止长按导致多次触发喵
+    {
+      key_stable = key_status;
+      if (key_stable == GPIO_PIN_RESET)
+      {
+        INPUT_switch_status();
+      }
+    }
+    
+    //ADC采样部分
+    if (adc_wake_loop_count % 3 == 0)
+    {
+      if (HAL_ADC_Start(&hadc1))
+      {
+        if (HAL_ADC_PollForConversion(&hadc1, 10) == HAL_OK)    
+        {
+          adc_value = HAL_ADC_GetValue(&hadc1);
+          angle = (uint16_t)((uint32_t)adc_value * 180)/4095;
+
+          INPUT_manual_angle(angle);
+        }
+      }
+      HAL_ADC_Stop(&hadc1);
+    }
+
+    adc_wake_loop_count ++;
+    wake_time_count += 20;
+    osDelayUntil(wake_time_count);
+  }
+
+}
+
+/* USER CODE END Header_StartDefaultTask */
+void StartDefaultTask(void *argument)
+{
+  /* USER CODE BEGIN StartDefaultTask */
+  /* Infinite loop */
+  for(;;)
+  {
+    osDelay(1000);
+  }
+  /* USER CODE END StartDefaultTask */
+}
 
 /* Private application code --------------------------------------------------*/
 /* USER CODE BEGIN Application */
