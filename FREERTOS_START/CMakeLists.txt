@@ -46,6 +46,8 @@ target_link_directories(${CMAKE_PROJECT_NAME} PRIVATE
 target_sources(${CMAKE_PROJECT_NAME} PRIVATE
     # Add user sources here
     Core/Src/control.c
+    Core/Src/uart_protocol.c
+    Core/Src/CRCs.c
 )
 
 # Add include paths

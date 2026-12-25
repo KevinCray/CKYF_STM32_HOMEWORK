@@ -20,14 +20,15 @@
 #include "main.h"
 #include "cmsis_os.h"
 #include "adc.h"
-#include "stm32f1xx_hal_def.h"
+#include "cmsis_os2.h"
+#include "stm32f1xx_hal_uart.h"
 #include "tim.h"
 #include "usart.h"
 #include "gpio.h"
 
 /* Private includes ----------------------------------------------------------*/
 /* USER CODE BEGIN Includes */
-
+#include "FreeRTOS.h" 
 /* USER CODE END Includes */
 
 /* Private typedef -----------------------------------------------------------*/
@@ -48,7 +49,8 @@
 /* Private variables ---------------------------------------------------------*/
 
 /* USER CODE BEGIN PV */
-
+static uint8_t uart_rx_byte_buffer;
+extern osMessageQueueId_t uart_rx_queue;
 /* USER CODE END PV */
 
 /* Private function prototypes -----------------------------------------------*/
@@ -101,6 +103,7 @@ int main(void)
     Error_Handler();
   }
   
+  HAL_UART_Receive_IT(&huart1, &uart_rx_byte_buffer, 1);
   /* USER CODE END 2 */
 
   /* Init scheduler */
@@ -170,7 +173,21 @@ void SystemClock_Config(void)
 }
 
 /* USER CODE BEGIN 4 */
+void HAL_UART_RxCpltCallback(UART_HandleTypeDef *huart)
+{
+  if (huart1.Instance == USART1)
+  {
+    uint8_t byte = uart_rx_byte_buffer;  //先存储数据，防止数据被意外覆盖喵
 
+    if (uart_rx_byte_buffer != NULL)
+    {
+      osMessageQueuePut(uart_rx_queue, &byte, 0, 0);
+    }
+    
+    HAL_UART_Receive_IT(&huart1, &uart_rx_byte_buffer, 1);
+  }
+  
+}
 /* USER CODE END 4 */
 
 /**

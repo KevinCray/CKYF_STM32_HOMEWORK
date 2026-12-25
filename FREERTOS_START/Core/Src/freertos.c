@@ -19,12 +19,9 @@
 
 /* Includes ------------------------------------------------------------------*/
 #include "FreeRTOS.h"
+#include "CRCs.h"
 #include "adc.h"
 #include "cmsis_os2.h"
-#include "stm32f1xx_hal_adc.h"
-#include "stm32f1xx_hal_def.h"
-#include "stm32f1xx_hal_gpio.h"
-#include "stm32f1xx_hal_tim.h"
 #include "task.h"
 #include "main.h"
 #include "cmsis_os.h"
@@ -32,7 +29,9 @@
 /* Private includes ----------------------------------------------------------*/
 /* USER CODE BEGIN Includes */
 #include "control.h"
+#include "uart_protocol.h"
 #include "tim.h"
+#include "usart.h"
 /* USER CODE END Includes */
 
 /* Private typedef -----------------------------------------------------------*/
@@ -66,6 +65,14 @@ const osThreadAttr_t servo_task_attr ={
   .priority = (osPriority_t) osPriorityAboveNormal
 };
 
+osThreadId_t uart_task_handle;
+const osThreadAttr_t uart_task_attr ={
+  .name = "uart_task",
+  .stack_size = 1024,
+  .priority = (osPriority_t) osPriorityNormal
+}; 
+
+osMessageQueueId_t uart_rx_queue; //接收uart消息队列句柄喵
 /* USER CODE END Variables */
 /* Definitions for defaultTask */
 osThreadId_t defaultTaskHandle;
@@ -79,6 +86,7 @@ const osThreadAttr_t defaultTask_attributes = {
 /* USER CODE BEGIN FunctionPrototypes */
 void start_input_task(void *argument);
 void start_servo_task(void *argument);
+void start_uart_task(void *argument);
 /* USER CODE END FunctionPrototypes */
 
 void StartDefaultTask(void *argument);
@@ -130,6 +138,8 @@ void MX_FREERTOS_Init(void) {
   /* USER CODE BEGIN RTOS_THREADS */
   input_task_handle = osThreadNew(start_input_task, NULL, &input_task_attr);
   servo_task_handle = osThreadNew(start_servo_task, NULL, &servo_task_attr);
+  uart_task_handle = osThreadNew(start_uart_task, NULL, &uart_task_attr);
+  uart_rx_queue = osMessageQueueNew(64, sizeof(uint8_t), NULL); //最大1个字节喵
   /* USER CODE END RTOS_THREADS */
 
   /* USER CODE BEGIN RTOS_EVENTS */
@@ -144,6 +154,20 @@ void MX_FREERTOS_Init(void) {
   * @param  argument: Not used
   * @retval None
   */
+/* USER CODE END Header_StartDefaultTask */
+void StartDefaultTask(void *argument)
+{
+  /* USER CODE BEGIN StartDefaultTask */
+  /* Infinite loop */
+  for(;;)
+  {
+    osDelay(1000);
+  }
+  /* USER CODE END StartDefaultTask */
+}
+
+/* Private application code --------------------------------------------------*/
+/* USER CODE BEGIN Application */
 void start_input_task(void *argument)
 {
   uint32_t wake_time_count = osKernelGetTickCount();  //用于计算下一次唤醒时间喵
@@ -209,8 +233,9 @@ void start_servo_task(void *argument)
   control_state_t control_servo_state;
   uint16_t pulse;
 
+  uint32_t last_wake_time = osKernelGetTickCount();
   HAL_TIM_PWM_Start(&htim2, TIM_CHANNEL_2);
-  __HAL_TIM_SetCompare(&htim2,TIM_CHANNEL_2,1500);
+  __HAL_TIM_SET_COMPARE(&htim2,TIM_CHANNEL_2,1500);
 
   for (;;)
   {
@@ -235,27 +260,44 @@ void start_servo_task(void *argument)
     }
     pulse = 500 + target_angel * 2000/180;
 
-    __HAL_TIM_SetCompare(&htim2, TIM_CHANNEL_2, pulse);
+    __HAL_TIM_SET_COMPARE(&htim2, TIM_CHANNEL_2, pulse);
 
-    
+    last_wake_time += 20;
+    osDelayUntil(last_wake_time);
   }
   
 }
 
-/* USER CODE END Header_StartDefaultTask */
-void StartDefaultTask(void *argument)
+void start_uart_task(void * argument)
 {
-  /* USER CODE BEGIN StartDefaultTask */
-  /* Infinite loop */
-  for(;;)
+  uint8_t uart_rx_byte;
+  uint8_t uart_tx_frame_buffer[3];  //给上位机的回复帧喵
+  uint8_t received_angle;
+
+  for (;;)
   {
-    osDelay(1000);
+    if (osMessageQueueGet(uart_rx_queue, &uart_rx_byte, NULL, osWaitForever) != osOK)//接受到消息才启动喵
+    {
+      continue;
+    }
+    
+    if (UART_PROTOCOL_inputbyte(uart_rx_byte, &received_angle) == 0)
+    {
+      continue; //没有解析，直接跳过喵
+    }
+    
+    if (osMutexAcquire(control_mutex, osWaitForever) == osOK)
+    {
+      control_state.host_angle = received_angle;  //更新主机角度喵
+    }
+    osMutexRelease(control_mutex);
+    
+    uart_tx_frame_buffer[0] = UART_FRAME_HEADER;
+    uart_tx_frame_buffer[1] = received_angle;
+    uart_tx_frame_buffer[2] = CRC08_Calculate(uart_tx_frame_buffer, 2);
+
+    HAL_UART_Transmit(&huart1, uart_tx_frame_buffer, 3, 10);  //发送回复喵
   }
-  /* USER CODE END StartDefaultTask */
 }
-
-/* Private application code --------------------------------------------------*/
-/* USER CODE BEGIN Application */
-
 /* USER CODE END Application */
 
