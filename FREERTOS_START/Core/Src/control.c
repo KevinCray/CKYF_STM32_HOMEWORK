@@ -15,7 +15,7 @@ osMutexId_t control_mutex;  //声明控制数据互斥锁喵
  */
 osStatus_t INPUT_switch_status(void)
 {
-    if (osMutexAcquire(control_mutex, osWaitForever))
+    if (osMutexAcquire(control_mutex, osWaitForever) == osOK)
     {
         switch (control_state.servo_mode)
         {
@@ -40,7 +40,7 @@ osStatus_t INPUT_switch_status(void)
  */
 osStatus_t INPUT_manual_angle(uint16_t angel)
 {
-    if (osMutexAcquire(control_mutex,osWaitForever))
+    if (osMutexAcquire(control_mutex,osWaitForever) == osOK)
     {
         control_state.target_angle = angel;
     }

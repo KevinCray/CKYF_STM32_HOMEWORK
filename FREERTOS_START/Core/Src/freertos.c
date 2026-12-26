@@ -22,6 +22,7 @@
 #include "CRCs.h"
 #include "adc.h"
 #include "cmsis_os2.h"
+#include "stm32f1xx_hal_gpio.h"
 #include "task.h"
 #include "main.h"
 #include "cmsis_os.h"
@@ -51,6 +52,13 @@
 
 /* Private variables ---------------------------------------------------------*/
 /* USER CODE BEGIN Variables */
+osThreadId_t led_task_handle;
+const osThreadAttr_t led_task_attr ={
+  .name ="led_task",
+  .stack_size =512,
+  .priority =osPriorityNormal
+};
+
 osThreadId_t input_task_handle;
 const osThreadAttr_t input_task_attr ={
   .name = "input_task",
@@ -87,6 +95,7 @@ const osThreadAttr_t defaultTask_attributes = {
 void start_input_task(void *argument);
 void start_servo_task(void *argument);
 void start_uart_task(void *argument);
+void start_led_task(void *argument);
 /* USER CODE END FunctionPrototypes */
 
 void StartDefaultTask(void *argument);
@@ -139,6 +148,7 @@ void MX_FREERTOS_Init(void) {
   input_task_handle = osThreadNew(start_input_task, NULL, &input_task_attr);
   servo_task_handle = osThreadNew(start_servo_task, NULL, &servo_task_attr);
   uart_task_handle = osThreadNew(start_uart_task, NULL, &uart_task_attr);
+  led_task_handle = osThreadNew(start_led_task, NULL, &led_task_attr);
   uart_rx_queue = osMessageQueueNew(64, sizeof(uint8_t), NULL); //最大1个字节喵
   /* USER CODE END RTOS_THREADS */
 
@@ -295,8 +305,62 @@ void start_uart_task(void * argument)
     uart_tx_frame_buffer[0] = UART_FRAME_HEADER;
     uart_tx_frame_buffer[1] = received_angle;
     uart_tx_frame_buffer[2] = CRC08_Calculate(uart_tx_frame_buffer, 2);
-
     HAL_UART_Transmit(&huart1, uart_tx_frame_buffer, 3, 10);  //发送回复喵
+  }
+}
+
+void start_led_task(void *argument)
+{
+  control_state_t led_state;  //拿来读取控制状态喵
+  uint8_t led_status = 0;
+  uint8_t led_last_mode = 0;
+  uint32_t last_led_toggle_tick = osKernelGetTickCount();
+  uint32_t last_task_wake_time = osKernelGetTickCount();  //控制任务需要的tick喵
+  uint32_t led_time_now;  //用于保存当前时间喵
+  uint8_t first_run = 1; //是否是第一次运行喵
+  uint16_t toggle_interval = 0;
+
+  for (;;)
+  {
+    INPUT_get_state(&led_last_mode);
+    led_time_now = osKernelGetTickCount();
+
+    if (first_run || led_state.servo_mode != led_last_mode)  //是否是第一次运行，控制方式是否发生了变化喵
+    {
+      led_last_mode = led_state.servo_mode;  //更新控制模式喵
+      first_run = 0;  //已经完成初始化喵
+
+      led_status = 0;
+      HAL_GPIO_WritePin(GPIO_LED_GPIO_Port, GPIO_LED_Pin, GPIO_PIN_SET);
+
+      last_led_toggle_tick = led_time_now;
+    }
+    
+    switch (led_state.servo_mode)
+    {
+    case SERVO_MODE_HANDLE:
+      toggle_interval = 0;
+      led_status = 1;
+      HAL_GPIO_WritePin(GPIO_LED_GPIO_Port, GPIO_LED_Pin, GPIO_PIN_RESET);
+
+      break;
+    case SERVO_MODE_UART:
+      toggle_interval = 100;
+      break;
+    default:
+      toggle_interval = 0;
+      break;
+    }
+
+    if (toggle_interval != 0 && (uint32_t)(led_time_now - last_led_toggle_tick) >= toggle_interval)
+    {
+      led_status =! led_status;
+      HAL_GPIO_WritePin(GPIO_KEY_GPIO_Port, GPIO_KEY_Pin, led_status);
+      last_led_toggle_tick = led_time_now;
+    }
+    
+    last_task_wake_time += 20;
+    osDelayUntil(last_task_wake_time);  //任务周期控制喵
   }
 }
 /* USER CODE END Application */
