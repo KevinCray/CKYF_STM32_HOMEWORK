@@ -22,6 +22,7 @@
 #include "CRCs.h"
 #include "adc.h"
 #include "cmsis_os2.h"
+#include "stm32f1xx_hal_def.h"
 #include "stm32f1xx_hal_gpio.h"
 #include "task.h"
 #include "main.h"
@@ -217,12 +218,12 @@ void start_input_task(void *argument)
     //ADC采样部分
     if (adc_wake_loop_count % 3 == 0)
     {
-      if (HAL_ADC_Start(&hadc1))
+      if (HAL_ADC_Start(&hadc1) == HAL_OK)
       {
         if (HAL_ADC_PollForConversion(&hadc1, 10) == HAL_OK)    
         {
           adc_value = HAL_ADC_GetValue(&hadc1);
-          angle = (uint16_t)((uint32_t)adc_value * 180)/4095;
+          angle = (uint16_t)(((uint32_t)adc_value * 180)/4095);
 
           INPUT_manual_angle(angle);
         }
@@ -322,7 +323,7 @@ void start_led_task(void *argument)
 
   for (;;)
   {
-    INPUT_get_state(&led_last_mode);
+    INPUT_get_state(&led_state);
     led_time_now = osKernelGetTickCount();
 
     if (first_run || led_state.servo_mode != led_last_mode)  //是否是第一次运行，控制方式是否发生了变化喵
@@ -355,7 +356,7 @@ void start_led_task(void *argument)
     if (toggle_interval != 0 && (uint32_t)(led_time_now - last_led_toggle_tick) >= toggle_interval)
     {
       led_status =! led_status;
-      HAL_GPIO_WritePin(GPIO_KEY_GPIO_Port, GPIO_KEY_Pin, led_status);
+      HAL_GPIO_WritePin(GPIO_LED_GPIO_Port, GPIO_LED_Pin, led_status);
       last_led_toggle_tick = led_time_now;
     }
     

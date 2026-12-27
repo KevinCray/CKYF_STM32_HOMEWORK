@@ -175,11 +175,11 @@ void SystemClock_Config(void)
 /* USER CODE BEGIN 4 */
 void HAL_UART_RxCpltCallback(UART_HandleTypeDef *huart)
 {
-  if (huart1.Instance == USART1)
+  if (huart->Instance == USART1)
   {
     uint8_t byte = uart_rx_byte_buffer;  //先存储数据，防止数据被意外覆盖喵
 
-    if (uart_rx_byte_buffer != NULL)
+    if (uart_rx_queue != NULL)
     {
       osMessageQueuePut(uart_rx_queue, &byte, 0, 0);
     }

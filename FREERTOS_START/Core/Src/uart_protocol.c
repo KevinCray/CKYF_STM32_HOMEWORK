@@ -22,7 +22,7 @@ uint8_t UART_PROTOCOL_inputbyte(uint8_t rx_byte, uint8_t *angle)
         }
         break;
     case 1:    //存角度喵
-        rx_byte = rx_frame[1];
+        rx_frame[1] = rx_byte;
         receive_state = 2;
         break;
     case 2:
