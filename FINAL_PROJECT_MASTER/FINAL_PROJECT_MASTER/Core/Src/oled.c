@@ -8,10 +8,10 @@
 #include "stm32f1xx_hal_i2c.h"
 #include "string.h"
 #include <stdint.h>
+#include "font.h"
 
 extern I2C_HandleTypeDef hi2c1;
 
-/* 常见 SSD1306 模块地址：0x78(0x3C<<1) 或 0x7A(0x3D<<1)，上电探测后使用实际地址 */
 #define OLED_ADDRESS_ALT 0x7AU
 static uint16_t oled_i2c_addr = OLED_ADDRESS;
 
@@ -165,72 +165,34 @@ HAL_StatusTypeDef OLED_init(void)
     return  HAL_OK;
 }
 
-// 定义当前字模库支持的字符喵
-static const char OLED_FontChars[] = "0123456789TEMP:.- C+?";
-
-/*简易版字符库喵*/
-static const uint8_t OLED_Font[] =  //使用const型，放在flash里面，不消耗ram
-{
-    0x3E, 0x51, 0x49, 0x45, 0x3E,  // 0
-    0x00, 0x42, 0x7F, 0x40, 0x00,  // 1
-    0x42, 0x61, 0x51, 0x49, 0x46,  // 2
-    0x21, 0x41, 0x45, 0x4B, 0x31,  // 3
-    0x18, 0x14, 0x12, 0x7F, 0x10,  // 4
-    0x27, 0x45, 0x45, 0x45, 0x39,  // 5
-    0x3C, 0x4A, 0x49, 0x49, 0x30,  // 6
-    0x01, 0x71, 0x09, 0x05, 0x03,  // 7
-    0x36, 0x49, 0x49, 0x49, 0x36,  // 8
-    0x06, 0x49, 0x49, 0x29, 0x1E,  // 9
-
-    0x01, 0x01, 0x7F, 0x01, 0x01,  // T
-    0x7F, 0x49, 0x49, 0x49, 0x41,  // E
-    0x7F, 0x02, 0x0C, 0x02, 0x7F,  // M
-    0x7F, 0x09, 0x09, 0x09, 0x06,  // P
-
-    0x00, 0x36, 0x36, 0x00, 0x00,  // :
-    0x00, 0x60, 0x60, 0x00, 0x00,  // .
-    0x08, 0x08, 0x08, 0x08, 0x08,  // -
-    0x00, 0x00, 0x00, 0x00, 0x00,  // 空格
-    0x3E, 0x41, 0x41, 0x41, 0x22,  // C
-    0x08, 0x08, 0x3E, 0x08, 0x08,  // +
-    0x02, 0x01, 0x51, 0x09, 0x06   // ?
-};
 
 /**
  * @brief 这个函数用来在OLED特定位置显示字符喵
  */
 
 HAL_StatusTypeDef OLED_display_char(uint8_t x /*字符列坐标*/, uint8_t page, char ch)
-{
+{   
+    const uint8_t *glyph; 
+    uint8_t code = (uint8_t)ch;
+
     //字符的起始位置不可以超过122喵
     if (x > OLED_WIDTH - 6U || page >= OLED_PAGE)
     {
         return HAL_ERROR;
     }
-    
-    uint8_t index = 0;  //字符编号喵
 
-    //遍历查找目标字符喵
-    while (OLED_FontChars[index] != '\0')
+    /* 字库按可打印 ASCII 顺序排列；非法字节改用 '?'，避免越界读取字库。 */
+    if (code < FONT5X7_FIRST_CHAR || code > FONT5X7_LAST_CHAR)
     {
-        if (OLED_FontChars[index] == ch)
-        {
-            break;
-        }
-        index ++;
+        code = (uint8_t)'?';
     }
 
-    if (OLED_FontChars[index] == '\0')
-    {
-        return HAL_ERROR;   //字库里没有这个字符喵
-    }
+    //查找目标字符喵
+    glyph = (Font5x7[code - FONT5X7_FIRST_CHAR]);
     
     uint8_t display_buffer[6] = {0};
     
-    for (uint8_t i = 0; i < 5; i++)
-    {
-        display_buffer[i] = OLED_Font[index * 5 + i];
-    }
+    memcpy(display_buffer, glyph, FONT5X7_WIDTH);
 
     if (OLED_set_cursor(page, x) != HAL_OK)
     {
