@@ -6,7 +6,8 @@
 
 #include "stm32f1xx_hal.h"
 
-typedef enum 
+/* 单按键手势转换后的逻辑键：单击=选择，双击=确认，长按=返回喵 */
+typedef enum
 {
     UI_KEY_SELECT = 0, //移动光标喵
     UI_KEY_OK,  //确认喵
@@ -42,14 +43,8 @@ typedef enum
 
 void UI_SetRealtimeTemperature(int16_t temp_x100);
 UI_action_t UI_handlekey(UI_key_t key);   
-static void UI_DrawOperationPage(UI_state_t state);
-static void UI_draw_real_time(void);
-static void UI_draw_history_menu(void);
-static void UI_draw_main_menu(uint8_t if_clean_screen/*这个拿来决定是否请屏喵*/);
-static void UI_format_temp(char* output, size_t output_size, int16_t temp_value_x100/*原始值*/);
-static void UI_showline(uint8_t page, const char *text);
-static uint8_t UI_scan_key(uint32_t present_time);
 HAL_StatusTypeDef UI_init(void);
 void App_UI_Run(void);
+static void UI_draw_main_menu(uint8_t if_clean_screen/*这个拿来决定是否请屏喵*/);
 
 #endif

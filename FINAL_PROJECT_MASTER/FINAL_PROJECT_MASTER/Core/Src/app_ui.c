@@ -9,15 +9,20 @@
 #include "stm32f1xx_hal_gpio.h"
 #include <stdio.h>
 
+
+extern void App_OnUiAction(UI_action_t action);
+extern void App_OnUiTick(uint32_t now);
+
 #define UI_TEXT_COLUMNS (OLED_WIDTH / 6)    //一行放21个字喵
 
-//三个按键的配置喵
-#define KEY_SELECT_PORT GPIOB
-#define KEY_SELECT_PIN  GPIO_PIN_12
-#define KEY_OK_PORT     GPIOB
-#define KEY_OK_PIN      GPIO_PIN_13
-#define KEY_BACK_PORT   GPIOB
-#define KEY_BACK_PIN    GPIO_PIN_14
+//现在只有一个按键，接在 PB12 上，按下是低电平喵
+#define KEY_USER_PORT    GPIOB
+#define KEY_USER_PIN     GPIO_PIN_12
+
+//按键消抖、长按和双击的时间参数，单位都是 ms 喵
+#define KEY_DEBOUNCE_MS  20
+#define KEY_LONG_MS      800
+#define KEY_DOUBLE_MS    300
 
 static UI_state_t ui_now_state = UI_STATE_MAIN;
 static uint8_t cursor_position = 0;
@@ -26,15 +31,27 @@ static uint8_t temperature_history = 0; //历史温度喵
 static uint16_t temperature_x100 = 0;   //x100后的温度喵
 
 
-/*按键状态喵*/
-typedef struct 
+//单按键手势状态喵
+typedef enum
 {
-    uint8_t key_candidate;  //采集到的新状态
-    uint8_t key_stable; //消抖后的稳定状态
-    uint32_t key_change_tick;   //变化计时喵
-} UI_key_state_t;
+    BUTTON_IDLE = 0,       //空闲，等第一次按下喵
+    BUTTON_FIRST_DOWN,     //第一次按下还没松开，可能在长按喵
+    BUTTON_WAIT_SECOND,    //第一次已经松开，等双击的第二下喵
+    BUTTON_WAIT_RELEASE    //手势已经识别，等手松开，防止重复触发喵
+} UI_button_state_t;
 
-static UI_key_state_t key_status[3] = {0}; //分别保存按键状态喵
+//保存一个按键的消抖和手势计时状态喵
+typedef struct
+{
+    uint8_t raw_last;             //上一次读到的原始电平，1 表示按下喵
+    uint8_t stable;               //消抖以后的稳定状态喵
+    uint32_t raw_change_tick;     //原始电平最近一次变化的时刻喵
+    uint32_t press_start_tick;    //本次按下的开始时刻喵
+    uint32_t second_deadline;     //等待第二下点击的最后时刻喵
+    UI_button_state_t gesture;    //当前手势状态喵
+} UI_button_t;
+
+static UI_button_t user_button = {0};
 
 //初始化ui喵
 HAL_StatusTypeDef UI_init(void)
@@ -52,7 +69,7 @@ HAL_StatusTypeDef UI_init(void)
     UI_draw_main_menu(1);
     return HAL_OK;
 }
-
+    
 /*读取按键状态喵*/
 static uint8_t UI_read_key_pressed(GPIO_TypeDef *port, uint16_t pin)
 {
@@ -60,39 +77,92 @@ static uint8_t UI_read_key_pressed(GPIO_TypeDef *port, uint16_t pin)
 }
 
 /**
- * @brief 扫描按键喵喵
+ * @brief 扫描唯一按键，识别单击、双击和长按喵
  */
 static uint8_t UI_scan_key(uint32_t present_time)
 {
-    static GPIO_TypeDef *const  key_port[3] ={KEY_SELECT_PORT, KEY_OK_PORT, KEY_BACK_PORT};
-    static const uint16_t key_pin[3] = {KEY_SELECT_PIN, KEY_OK_PIN, KEY_BACK_PIN};
+    uint8_t raw = UI_read_key_pressed(KEY_USER_PORT, KEY_USER_PIN);
+    uint8_t pressed_event = 0;   
+    uint8_t released_event = 0; 
 
-    uint8_t event;  //3位存储3个按键的记录事件喵
-    
-    for (uint8_t i = 0; i < 3; i++)
+    //第一步先做普通电平消抖喵
+    if (raw != user_button.raw_last)
     {
-        uint8_t candidate_status = UI_read_key_pressed(key_port[i], key_pin[i]);
-
-        if (candidate_status != key_status[i].key_candidate)
-        {
-            key_status[i].key_candidate = candidate_status; //记录电平变化喵、
-            key_status[i].key_change_tick = present_time;
-        }
-        else if ( (present_time - key_status[i].key_change_tick) >= 20 && key_status[i].key_stable != key_status[i].key_candidate)
-        {
-            //候选状态已经连续保持并且确实与旧的稳定状态不同，才承认这次状态变了喵
-            key_status[i].key_stable = key_status[i].key_candidate;
-
-            if (key_status[i].key_stable != 0)  //只在按下的时候记喵
-            {
-                event = event | (uint8_t)(1<<i);    //写入指定位置喵
-            }
-            
-        }
-        
+        user_button.raw_last = raw;
+        user_button.raw_change_tick = present_time;
     }
-    
-    return event;
+    else if (raw != user_button.stable && (present_time - user_button.raw_change_tick) >= KEY_DEBOUNCE_MS)
+    {
+        user_button.stable = raw;
+
+        if (user_button.stable != 0)
+        {
+            pressed_event = 1;
+            user_button.press_start_tick = present_time; //记录这次按下的起点喵
+        }
+        else
+        {
+            released_event = 1;
+        }
+    }
+
+    //第二步根据按下、松开和持续时间判断是哪一种手势喵
+    switch (user_button.gesture)
+    {
+    case BUTTON_IDLE:
+        //没在等手势，第一次稳定按下就开始计时喵
+        if (pressed_event)
+        {
+            user_button.gesture = BUTTON_FIRST_DOWN;
+        }
+        break;
+
+    case BUTTON_FIRST_DOWN:
+        //按住够 800ms 就算长按
+        if ((present_time - user_button.press_start_tick) >= KEY_LONG_MS)
+        {
+            user_button.gesture = (released_event != 0) ? BUTTON_IDLE : BUTTON_WAIT_RELEASE;
+            return 0x04; //bit2：长按，对应 UI_KEY_BACK 喵
+        }
+
+        if (released_event)
+        {
+            user_button.second_deadline = present_time + KEY_DOUBLE_MS;
+            user_button.gesture = BUTTON_WAIT_SECOND;
+        }
+        break;
+
+    case BUTTON_WAIT_SECOND:
+        //等待期间又稳定按下一次，就是双击，马上返回“确认”手势喵
+        if (pressed_event)
+        {
+            user_button.gesture = BUTTON_WAIT_RELEASE;
+            return 0x02; //bit1：双击，对应 UI_KEY_OK 喵
+        }
+
+        //300ms 内没有第二下，确认刚才那次是单击喵
+        if ((int32_t)(present_time - user_button.second_deadline) >= 0)
+        {
+            user_button.gesture = BUTTON_IDLE;
+            return 0x01; //bit0：单击，对应 UI_KEY_SELECT 喵
+        }
+        break;
+
+    case BUTTON_WAIT_RELEASE:
+        //长按或者双击已经处理过，必须等手松开才允许下一次触发喵
+        if (released_event)
+        {
+            user_button.gesture = BUTTON_IDLE;
+        }
+        break;
+
+    default:
+        //避免按键一直卡死喵
+        user_button.gesture = BUTTON_IDLE;
+        break;
+    }
+
+    return 0;
 }
 
 /*这个是拿来在特定页数显示一整行文字的喵*/
@@ -130,7 +200,8 @@ static void UI_format_temp(char* output, size_t output_size, int16_t temp_value_
     uint32_t unsigned_value;
     char sign_char = ' ';
 
-    if ((output == NULL) || (output_size ==NULL))
+    /* output_size 是无符号整数，应与 0 比较，不能与指针 NULL 比较。 */
+    if ((output == NULL) || (output_size == 0U))
     {
         return;
     }
@@ -432,17 +503,18 @@ void App_UI_Run(void)
 
         if ((events & 0x01U) != 0U)
         {
-            (void)UI_handlekey(UI_KEY_SELECT);
+            /* 分发选择键造成的业务动作 */
+            App_OnUiAction(UI_handlekey(UI_KEY_SELECT));
         }
         if ((events & 0x02U) != 0U)
         {
-            (void)UI_handlekey(UI_KEY_OK);
+            App_OnUiAction(UI_handlekey(UI_KEY_OK));
         }
         if ((events & 0x04U) != 0U)
         {
-            (void)UI_handlekey(UI_KEY_BACK);
+            App_OnUiAction(UI_handlekey(UI_KEY_BACK));
         }
-
+        App_OnUiTick(now);
 
         wake_tick += 20U;
         osDelayUntil(wake_tick);

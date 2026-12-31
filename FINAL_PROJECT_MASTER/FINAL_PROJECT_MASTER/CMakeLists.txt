@@ -51,6 +51,7 @@ target_sources(${CMAKE_PROJECT_NAME} PRIVATE
     Core/Src/w25q64.c
     Core/Src/temp_log.c
     Core/Src/app_ui.c
+    Core/Src/can_temp.c
 )
 
 # Add include paths
